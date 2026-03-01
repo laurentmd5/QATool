@@ -1,0 +1,51 @@
+# qa_gemini.yml
+# Configuration de QA Gemini Tool — placez ce fichier à la racine de votre projet
+
+app:
+  url: "http://localhost:5000"
+  # type: flask | django | fastapi | generic
+  type: flask
+  # Description pour aider Gemini à générer de meilleurs tests
+  description: "API REST avec authentification JWT, CRUD utilisateurs, base SQLite"
+
+gemini:
+  # Clé API — préférez la variable d'environnement GEMINI_API_KEY
+  # api_key: "AIzaSy..."
+  model: "gemini-2.0-flash"
+
+dashboard:
+  port: 7777
+  open_browser: true
+
+# Scénarios prédéfinis — lancez avec: python main.py cli --preset smoke
+presets:
+  smoke:
+    scenario: "Smoke test: vérifier que / et /health répondent en 200"
+    mode: standard
+
+  full:
+    scenario: "Tests complets: page d'accueil, toutes les routes API, authentification, gestion d'erreurs"
+    mode: standard
+
+  security:
+    scenario: ""
+    mode: security
+    app_description: "API Flask avec auth JWT et CRUD"
+
+  sentinel:
+    scenario: "Surveiller les routes critiques / et /api/users"
+    mode: sentinel
+
+sentinel:
+  # Seuils de détection des régressions
+  perf_degradation_pct: 30      # Alerte si >30% plus lent
+  response_size_change_pct: 50  # Alerte si taille change >50%
+  missing_json_keys: 1          # Alerte dès 1 clé JSON disparue
+
+ci:
+  # Score minimum pour que le build CI passe (mode security)
+  min_security_score: 60
+  # Bloquer le build si des régressions critiques sont détectées
+  fail_on_critical_regression: true
+  # Exporter les rapports dans ce dossier
+  report_dir: "qa_reports"

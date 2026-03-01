@@ -1,0 +1,181 @@
+"""
+core/gemini_agent.py
+Agent IA utilisant Gemini pour interpréter les scénarios de test en langage naturel
+et générer des actions de test exécutables.
+"""
+
+import json
+import os
+from typing import Optional
+
+
+SYSTEM_PROMPT = """Tu es un expert en tests QA pour applications web Python (Flask, Django).
+Ton rôle est d'interpréter des scénarios de test décrits en langage naturel (français ou anglais)
+et de les convertir en actions de test HTTP concrètes et exécutables.
+
+Quand tu reçois un scénario, tu dois générer une liste d'actions JSON structurées.
+
+Les actions disponibles sont :
+- GET_REQUEST : Effectuer une requête HTTP GET
+- POST_REQUEST : Effectuer une requête HTTP POST avec des données
+- PUT_REQUEST : Effectuer une requête HTTP PUT
+- DELETE_REQUEST : Effectuer une requête HTTP DELETE
+- CHECK_STATUS : Vérifier le code de statut HTTP
+- CHECK_CONTENT : Vérifier que la réponse contient un texte
+- CHECK_JSON_KEY : Vérifier qu'une clé JSON existe dans la réponse
+- CHECK_HEADER : Vérifier un header HTTP
+- CHECK_REDIRECT : Vérifier qu'une redirection se produit
+- ASSERT_NOT_CONTAINS : Vérifier que la réponse ne contient PAS un texte
+
+Format de réponse STRICT (JSON uniquement, sans markdown) :
+{
+  "scenario_title": "Titre du scénario",
+  "description": "Description brève",
+  "steps": [
+    {
+      "step": 1,
+      "action": "GET_REQUEST",
+      "endpoint": "/",
+      "description": "Accéder à la page d'accueil",
+      "expected": "Page d'accueil accessible"
+    },
+    {
+      "step": 2,
+      "action": "CHECK_STATUS",
+      "expected_status": 200,
+      "description": "Vérifier code HTTP 200"
+    }
+  ]
+}
+
+Pour POST/PUT, inclure un champ "data" avec les données à envoyer.
+Pour CHECK_CONTENT, inclure un champ "text" avec le texte à rechercher.
+Pour CHECK_JSON_KEY, inclure un champ "key" avec la clé à vérifier.
+Pour CHECK_HEADER, inclure les champs "header_name" et "header_value".
+
+Sois précis, pratique et génère des tests complets qui couvrent les cas nominaux et d'erreur."""
+
+
+class GeminiAgent:
+    """Agent IA basé sur Gemini pour la génération de tests."""
+
+    def __init__(self, api_key: Optional[str] = None):
+        self.api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
+        self._client = None
+        self.model_name = "gemini-2.0-flash"
+
+    def is_configured(self) -> bool:
+        return bool(self.api_key and self.api_key.strip())
+
+    def _get_client(self):
+        if not self._client:
+            try:
+                import google.generativeai as genai
+                genai.configure(api_key=self.api_key)
+                self._client = genai.GenerativeModel(
+                    model_name=self.model_name,
+                    system_instruction=SYSTEM_PROMPT
+                )
+            except ImportError:
+                raise ImportError(
+                    "Module 'google-generativeai' manquant.\n"
+                    "Installez-le avec : pip install google-generativeai"
+                )
+        return self._client
+
+    def generate_test_plan(self, scenario: str, base_url: str) -> dict:
+        """
+        Interprète un scénario en langage naturel et génère un plan de test.
+        
+        Args:
+            scenario: Description en langage naturel du test souhaité
+            base_url: URL de base de l'application cible
+            
+        Returns:
+            dict: Plan de test structuré avec les étapes à exécuter
+        """
+        if not self.is_configured():
+            raise ValueError(
+                "Clé API Gemini non configurée.\n"
+                "Définissez GEMINI_API_KEY ou entrez la clé dans l'interface."
+            )
+
+        prompt = f"""Application cible : {base_url}
+        
+Scénario de test à automatiser :
+{scenario}
+
+Génère un plan de test JSON complet pour tester ce scénario sur cette application.
+Utilise uniquement les actions disponibles décrites dans tes instructions.
+Assure-toi que les endpoints sont relatifs (commençant par /)."""
+
+        client = self._get_client()
+        response = client.generate_content(prompt)
+        raw_text = response.text.strip()
+
+        # Nettoyer la réponse si elle contient du markdown
+        if raw_text.startswith("```"):
+            lines = raw_text.split("\n")
+            raw_text = "\n".join(lines[1:-1])
+
+        try:
+            test_plan = json.loads(raw_text)
+        except json.JSONDecodeError as e:
+            # Tentative de récupération partielle
+            raise ValueError(
+                f"Gemini n'a pas retourné un JSON valide.\n"
+                f"Réponse brute : {raw_text[:200]}...\n"
+                f"Erreur : {e}"
+            )
+
+        return test_plan
+
+    def analyze_results(self, test_plan: dict, results: list) -> str:
+        """
+        Analyse les résultats de tests et génère un rapport en langage naturel.
+        
+        Args:
+            test_plan: Plan de test original
+            results: Liste des résultats d'exécution
+            
+        Returns:
+            str: Rapport d'analyse en français
+        """
+        if not self.is_configured():
+            return self._generate_basic_report(results)
+
+        passed = sum(1 for r in results if r.get("status") == "PASS")
+        failed = sum(1 for r in results if r.get("status") == "FAIL")
+        errors = sum(1 for r in results if r.get("status") == "ERROR")
+
+        prompt = f"""Analyse ces résultats de tests QA et génère un rapport concis en français.
+
+Scénario : {test_plan.get('scenario_title', 'Test')}
+Total étapes : {len(results)}
+Réussies : {passed}
+Échouées : {failed}
+Erreurs : {errors}
+
+Détails des échecs :
+{json.dumps([r for r in results if r.get('status') != 'PASS'], indent=2, ensure_ascii=False)}
+
+Génère un rapport de 3-4 phrases maximum avec :
+1. Résumé du résultat global
+2. Points critiques à corriger (si applicable)
+3. Recommandations"""
+
+        try:
+            client = self._get_client()
+            response = client.generate_content(prompt)
+            return response.text.strip()
+        except Exception:
+            return self._generate_basic_report(results)
+
+    def _generate_basic_report(self, results: list) -> str:
+        passed = sum(1 for r in results if r.get("status") == "PASS")
+        total = len(results)
+        rate = (passed / total * 100) if total > 0 else 0
+        return (
+            f"Tests terminés : {passed}/{total} réussis ({rate:.0f}%).\n"
+            f"{'✅ Tous les tests passent.' if passed == total else '⚠️ Des tests ont échoué, vérifiez les détails.'}"
+        )

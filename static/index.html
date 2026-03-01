@@ -1,0 +1,1361 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QA Gemini — Mission Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #070a0f;
+  --bg1: #0c1018;
+  --bg2: #111520;
+  --bg3: #161c28;
+  --border: #1e2a3a;
+  --border2: #253347;
+  --teal: #00d4aa;
+  --teal-dim: #00d4aa33;
+  --teal-glow: #00d4aa15;
+  --amber: #ff9f43;
+  --amber-dim: #ff9f4333;
+  --red: #ff4757;
+  --red-dim: #ff475722;
+  --green: #00e676;
+  --green-dim: #00e67620;
+  --blue: #4fc3f7;
+  --purple: #9c6ffa;
+  --text: #c8d6e5;
+  --text-dim: #5a7a9a;
+  --text-muted: #344a62;
+  --mono: 'JetBrains Mono', monospace;
+  --sans: 'DM Sans', sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%; background: var(--bg);
+  color: var(--text); font-family: var(--sans);
+  overflow: hidden;
+}
+
+/* Scanline overlay */
+body::before {
+  content: '';
+  position: fixed; inset: 0; pointer-events: none; z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg, transparent, transparent 2px,
+    rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px
+  );
+}
+
+/* Grid background */
+body::after {
+  content: '';
+  position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background-image:
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 40px 40px;
+  opacity: 0.3;
+}
+
+/* ─── LAYOUT ─────────────────────────────────────────── */
+.layout {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  grid-template-rows: 56px 1fr;
+  height: 100vh;
+  position: relative; z-index: 1;
+}
+
+/* ─── TOPBAR ─────────────────────────────────────────── */
+.topbar {
+  grid-column: 1 / -1;
+  display: flex; align-items: center; gap: 16px;
+  padding: 0 24px;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--border);
+  position: relative;
+}
+
+.topbar::after {
+  content: '';
+  position: absolute; bottom: 0; left: 0; right: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--teal), transparent);
+  opacity: 0.5;
+}
+
+.logo {
+  display: flex; align-items: center; gap: 10px;
+}
+
+.logo-icon {
+  width: 28px; height: 28px;
+  background: var(--teal-dim);
+  border: 1px solid var(--teal);
+  border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 14px;
+}
+
+.logo-text {
+  font-family: var(--mono);
+  font-size: 13px; font-weight: 600;
+  color: var(--teal);
+  letter-spacing: 0.05em;
+}
+
+.logo-sub {
+  font-family: var(--mono); font-size: 10px;
+  color: var(--text-muted); letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.topbar-sep { width: 1px; height: 28px; background: var(--border); margin: 0 8px; }
+
+.status-pill {
+  display: flex; align-items: center; gap: 6px;
+  padding: 4px 10px; border-radius: 20px;
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.05em; text-transform: uppercase;
+  border: 1px solid;
+}
+
+.status-pill.idle { color: var(--text-dim); border-color: var(--border2); background: transparent; }
+.status-pill.running { color: var(--teal); border-color: var(--teal); background: var(--teal-glow); }
+.status-pill.done-ok { color: var(--green); border-color: var(--green); background: var(--green-dim); }
+.status-pill.done-fail { color: var(--red); border-color: var(--red); background: var(--red-dim); }
+.status-pill.done-warn { color: var(--amber); border-color: var(--amber); background: var(--amber-dim); }
+
+.pulse { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.running .pulse { animation: blink 1s infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+
+.version-tag {
+  font-family: var(--mono); font-size: 10px;
+  color: var(--text-muted); letter-spacing: 0.08em;
+}
+
+/* ─── SIDEBAR ─────────────────────────────────────────── */
+.sidebar {
+  background: var(--bg1);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+
+.sidebar-section {
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-label {
+  font-family: var(--mono); font-size: 9px; font-weight: 600;
+  color: var(--text-muted); letter-spacing: 0.15em;
+  text-transform: uppercase; margin-bottom: 10px;
+}
+
+.input-wrap { position: relative; margin-bottom: 8px; }
+
+.input-wrap input, .input-wrap textarea, .input-wrap select {
+  width: 100%;
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--mono); font-size: 11px;
+  padding: 8px 10px;
+  transition: border-color 0.2s;
+  outline: none;
+  resize: none;
+}
+
+.input-wrap input:focus,
+.input-wrap textarea:focus,
+.input-wrap select:focus {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 2px var(--teal-dim);
+}
+
+.input-wrap label {
+  display: block; font-size: 10px;
+  color: var(--text-dim); margin-bottom: 4px;
+  font-family: var(--mono);
+}
+
+.input-wrap .eye-btn {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; cursor: pointer;
+  color: var(--text-muted); font-size: 12px;
+  margin-top: 8px;
+}
+
+/* MODE TABS */
+.mode-tabs {
+  display: flex; gap: 4px; padding: 12px 16px 0;
+}
+
+.mode-tab {
+  flex: 1; padding: 7px 4px; border-radius: 6px 6px 0 0;
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  letter-spacing: 0.04em; text-align: center;
+  cursor: pointer; border: 1px solid var(--border); border-bottom: none;
+  background: transparent; color: var(--text-muted);
+  transition: all 0.2s;
+}
+
+.mode-tab:hover { color: var(--text); background: var(--bg2); }
+
+.mode-tab.active-standard { color: var(--blue); border-color: var(--blue); background: #4fc3f710; }
+.mode-tab.active-security { color: var(--amber); border-color: var(--amber); background: var(--amber-dim); }
+.mode-tab.active-sentinel { color: var(--purple); border-color: var(--purple); background: #9c6ffa15; }
+
+.mode-content { display: none; }
+.mode-content.active { display: block; }
+
+/* SCENARIO INPUT */
+.scenario-area {
+  width: 100%;
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--sans); font-size: 12px;
+  padding: 10px;
+  min-height: 90px; max-height: 130px;
+  resize: vertical; outline: none;
+  transition: border-color 0.2s;
+  line-height: 1.5;
+}
+
+.scenario-area:focus {
+  border-color: var(--teal);
+  box-shadow: 0 0 0 2px var(--teal-dim);
+}
+
+.examples-list {
+  margin-top: 8px; display: flex; flex-direction: column; gap: 3px;
+}
+
+.example-chip {
+  padding: 5px 8px; border-radius: 4px;
+  background: var(--bg3); border: 1px solid var(--border);
+  font-size: 10px; color: var(--text-dim);
+  cursor: pointer; text-align: left;
+  transition: all 0.15s; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  font-family: var(--sans);
+}
+
+.example-chip:hover { color: var(--teal); border-color: var(--teal-dim); background: var(--teal-glow); }
+
+/* EXECUTE BUTTON */
+.exec-btn {
+  width: 100%; padding: 11px;
+  margin: 12px 0 0;
+  border-radius: 8px; border: none; cursor: pointer;
+  font-family: var(--mono); font-size: 12px; font-weight: 600;
+  letter-spacing: 0.05em;
+  position: relative; overflow: hidden;
+  transition: all 0.2s;
+}
+
+.exec-btn.standard {
+  background: linear-gradient(135deg, #0d7490, #0891b2);
+  color: white;
+}
+
+.exec-btn.security {
+  background: linear-gradient(135deg, #92400e, #b45309);
+  color: white;
+}
+
+.exec-btn.sentinel {
+  background: linear-gradient(135deg, #4c1d95, #6d28d9);
+  color: white;
+}
+
+.exec-btn:hover { opacity: 0.85; transform: translateY(-1px); }
+.exec-btn:active { transform: translateY(0); }
+.exec-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+.exec-btn::after {
+  content: '';
+  position: absolute; inset: 0;
+  background: linear-gradient(transparent, rgba(255,255,255,0.05));
+}
+
+/* SENTINEL BASELINE INFO */
+.baseline-card {
+  background: var(--bg3);
+  border: 1px solid var(--border2);
+  border-radius: 6px; padding: 10px; margin-top: 8px;
+}
+
+.baseline-card.has-baseline { border-color: var(--purple); background: #9c6ffa08; }
+.baseline-card.no-baseline { border-color: var(--teal); background: var(--teal-glow); }
+
+.baseline-status {
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.baseline-card.has-baseline .baseline-status { color: var(--purple); }
+.baseline-card.no-baseline .baseline-status { color: var(--teal); }
+
+.baseline-meta { font-size: 10px; color: var(--text-dim); font-family: var(--mono); }
+
+.reset-btn {
+  margin-top: 6px; padding: 4px 8px;
+  background: var(--red-dim); border: 1px solid var(--red);
+  border-radius: 4px; color: var(--red);
+  font-family: var(--mono); font-size: 9px; cursor: pointer;
+  transition: all 0.15s;
+}
+.reset-btn:hover { background: #ff475744; }
+
+/* ─── MAIN PANEL ─────────────────────────────────────── */
+.main-panel {
+  display: flex; flex-direction: column;
+  overflow: hidden; background: var(--bg);
+}
+
+/* RESULT TABS */
+.result-tabs {
+  display: flex; align-items: center; gap: 0;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--border);
+  padding: 0 16px;
+  overflow-x: auto;
+}
+
+.result-tab {
+  padding: 14px 16px; cursor: pointer;
+  font-family: var(--mono); font-size: 11px; font-weight: 500;
+  color: var(--text-muted); white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s; user-select: none;
+}
+
+.result-tab:hover { color: var(--text); }
+.result-tab.active { color: var(--teal); border-bottom-color: var(--teal); }
+
+.tab-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; margin-left: 6px;
+  font-size: 9px; font-weight: 700;
+}
+
+.tab-badge.vuln { background: var(--red-dim); color: var(--red); }
+.tab-badge.reg { background: var(--amber-dim); color: var(--amber); }
+.tab-badge.ok { background: var(--green-dim); color: var(--green); }
+
+/* TAB CONTENT */
+.tab-panels { flex: 1; overflow: hidden; }
+.tab-panel { display: none; height: 100%; overflow-y: auto; padding: 16px; }
+.tab-panel.active { display: flex; flex-direction: column; gap: 12px; }
+
+/* ─── STATS BAR ─────────────────────────────────────── */
+.stats-row {
+  display: grid; gap: 10px;
+}
+
+.stats-row.standard-stats { grid-template-columns: repeat(5, 1fr); }
+.stats-row.security-stats { grid-template-columns: auto repeat(4, 1fr); }
+.stats-row.sentinel-stats { grid-template-columns: auto repeat(4, 1fr); }
+
+.stat-card {
+  background: var(--bg1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+
+.stat-card.accent-teal { border-color: var(--teal); background: var(--teal-glow); }
+.stat-card.accent-red { border-color: var(--red); background: var(--red-dim); }
+.stat-card.accent-green { border-color: var(--green); background: var(--green-dim); }
+.stat-card.accent-amber { border-color: var(--amber); background: var(--amber-dim); }
+.stat-card.accent-purple { border-color: var(--purple); background: #9c6ffa10; }
+
+.stat-value {
+  font-family: var(--mono); font-size: 22px; font-weight: 700;
+}
+
+.stat-card.accent-teal .stat-value { color: var(--teal); }
+.stat-card.accent-green .stat-value { color: var(--green); }
+.stat-card.accent-red .stat-value { color: var(--red); }
+.stat-card.accent-amber .stat-value { color: var(--amber); }
+.stat-card.accent-purple .stat-value { color: var(--purple); }
+
+.stat-label { font-size: 10px; color: var(--text-muted); font-family: var(--mono); }
+
+/* SECURITY SCORE RING */
+.score-card {
+  background: var(--bg1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px 18px;
+  display: flex; align-items: center; gap: 16px;
+}
+
+.score-ring-wrap { position: relative; width: 64px; height: 64px; flex-shrink: 0; }
+
+.score-ring-wrap svg { transform: rotate(-90deg); }
+
+.score-ring-bg { fill: none; stroke: var(--bg3); stroke-width: 6; }
+.score-ring-fill { fill: none; stroke-width: 6; stroke-linecap: round;
+  transition: stroke-dashoffset 1.2s cubic-bezier(0.4,0,0.2,1);
+}
+
+.score-text {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--mono); font-size: 14px; font-weight: 700;
+}
+
+.score-info .grade { font-family: var(--mono); font-size: 24px; font-weight: 700; }
+.score-info .risk { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+.score-info .checks-count { font-size: 10px; color: var(--text-muted); font-family: var(--mono); }
+
+/* STEPS TABLE */
+.steps-table { width: 100%; border-collapse: collapse; }
+
+.steps-table th {
+  text-align: left; padding: 8px 12px;
+  font-family: var(--mono); font-size: 9px; font-weight: 600;
+  color: var(--text-muted); letter-spacing: 0.1em; text-transform: uppercase;
+  background: var(--bg1); border-bottom: 1px solid var(--border);
+  position: sticky; top: 0; z-index: 10;
+}
+
+.steps-table td {
+  padding: 9px 12px;
+  font-size: 12px; border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.steps-table tr:hover td { background: var(--bg1); }
+
+.steps-table tr.step-row { animation: fadeInRow 0.3s ease forwards; opacity: 0; }
+@keyframes fadeInRow { to { opacity: 1; } }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 4px;
+  font-family: var(--mono); font-size: 10px; font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge.PASS { background: var(--green-dim); color: var(--green); }
+.badge.FAIL { background: var(--red-dim); color: var(--red); }
+.badge.VULN { background: var(--red-dim); color: var(--red); border: 1px solid var(--red); }
+.badge.ERROR { background: var(--amber-dim); color: var(--amber); }
+.badge.SKIP { background: var(--bg3); color: var(--text-muted); }
+.badge.PASS::before { content: '✓'; }
+.badge.FAIL::before { content: '✗'; }
+.badge.VULN::before { content: '⚠'; }
+.badge.ERROR::before { content: '!'; }
+
+.sev-badge {
+  display: inline-flex; align-items: center;
+  padding: 2px 6px; border-radius: 3px;
+  font-family: var(--mono); font-size: 9px; font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.sev-badge.CRITICAL { background: #ff475722; color: var(--red); border: 1px solid #ff475744; }
+.sev-badge.HIGH { background: #ff9f4322; color: var(--amber); border: 1px solid #ff9f4344; }
+.sev-badge.MEDIUM { background: #4fc3f722; color: var(--blue); border: 1px solid #4fc3f744; }
+.sev-badge.LOW { background: var(--bg3); color: var(--text-dim); border: 1px solid var(--border); }
+.sev-badge.INFO { background: var(--bg3); color: var(--text-muted); border: 1px solid var(--border); }
+.sev-badge.WARNING { background: var(--amber-dim); color: var(--amber); border: 1px solid #ff9f4344; }
+
+.action-tag {
+  font-family: var(--mono); font-size: 10px; color: var(--teal);
+  background: var(--teal-glow); padding: 2px 6px; border-radius: 3px;
+}
+
+.ms-tag {
+  font-family: var(--mono); font-size: 10px; color: var(--text-muted);
+}
+
+.endpoint-cell {
+  font-family: var(--mono); font-size: 11px; color: var(--blue);
+}
+
+/* PROGRESS BAR */
+.progress-wrap {
+  background: var(--bg1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 14px 16px;
+}
+
+.progress-header {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 8px;
+}
+
+.progress-title {
+  font-family: var(--mono); font-size: 11px; color: var(--text-dim);
+}
+
+.progress-pct {
+  font-family: var(--mono); font-size: 11px; font-weight: 600; color: var(--teal);
+}
+
+.progress-track {
+  height: 4px; background: var(--bg3); border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%; background: linear-gradient(90deg, var(--teal), #00f7c3);
+  border-radius: 2px;
+  transition: width 0.4s ease;
+  position: relative;
+}
+
+.progress-fill::after {
+  content: '';
+  position: absolute; right: 0; top: -4px;
+  width: 12px; height: 12px;
+  background: var(--teal);
+  border-radius: 50%;
+  box-shadow: 0 0 12px var(--teal);
+}
+
+.progress-fill.security-fill { background: linear-gradient(90deg, var(--amber), #ffcc02); }
+.progress-fill.security-fill::after { background: var(--amber); box-shadow: 0 0 12px var(--amber); }
+.progress-fill.sentinel-fill { background: linear-gradient(90deg, var(--purple), #c084fc); }
+.progress-fill.sentinel-fill::after { background: var(--purple); box-shadow: 0 0 12px var(--purple); }
+
+/* REGRESSION CARDS */
+.regression-list { display: flex; flex-direction: column; gap: 8px; }
+
+.regression-card {
+  background: var(--bg1); border-radius: 8px; padding: 12px 14px;
+  display: flex; align-items: flex-start; gap: 12px;
+  animation: slideIn 0.3s ease;
+}
+
+@keyframes slideIn { from { transform: translateX(-8px); opacity: 0; } }
+
+.regression-card.CRITICAL { border-left: 3px solid var(--red); }
+.regression-card.WARNING { border-left: 3px solid var(--amber); }
+.regression-card.INFO { border-left: 3px solid var(--blue); }
+
+.reg-icon { font-size: 16px; flex-shrink: 0; margin-top: 1px; }
+.reg-main { flex: 1; }
+.reg-type { font-family: var(--mono); font-size: 11px; font-weight: 600; margin-bottom: 3px; }
+.regression-card.CRITICAL .reg-type { color: var(--red); }
+.regression-card.WARNING .reg-type { color: var(--amber); }
+.regression-card.INFO .reg-type { color: var(--blue); }
+
+.reg-endpoint { font-family: var(--mono); font-size: 11px; color: var(--blue); margin-bottom: 4px; }
+.reg-detail { font-size: 11px; color: var(--text-dim); }
+.reg-diff {
+  font-family: var(--mono); font-size: 10px;
+  display: flex; gap: 8px; margin-top: 4px;
+}
+.reg-diff .before { color: var(--red); text-decoration: line-through; }
+.reg-diff .arrow { color: var(--text-muted); }
+.reg-diff .after { color: var(--green); }
+
+/* EMPTY STATE */
+.empty-state {
+  flex: 1; display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 12px; color: var(--text-muted);
+}
+
+.empty-icon {
+  font-size: 40px; opacity: 0.3;
+  animation: float 4s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%,100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+.empty-text { font-family: var(--mono); font-size: 12px; text-align: center; }
+.empty-sub { font-size: 11px; color: var(--text-muted); opacity: 0.6; }
+
+/* LOG STREAM */
+.log-stream {
+  background: var(--bg1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 12px; flex: 1;
+  font-family: var(--mono); font-size: 11px;
+  overflow-y: auto; min-height: 200px;
+  max-height: 400px;
+}
+
+.log-line { padding: 2px 0; }
+.log-line .ts { color: var(--text-muted); margin-right: 8px; }
+.log-line.info { color: var(--text-dim); }
+.log-line.success { color: var(--green); }
+.log-line.error { color: var(--red); }
+.log-line.warn { color: var(--amber); }
+.log-line.ai { color: var(--purple); }
+.log-line.vuln { color: var(--red); font-weight: 600; }
+
+/* HEALTH INDICATOR */
+.health-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 6px;
+  font-family: var(--mono); font-size: 12px; font-weight: 600;
+}
+
+.health-badge.HEALTHY { background: var(--green-dim); color: var(--green); border: 1px solid var(--green); }
+.health-badge.DEGRADED { background: var(--amber-dim); color: var(--amber); border: 1px solid var(--amber); }
+.health-badge.CRITICAL { background: var(--red-dim); color: var(--red); border: 1px solid var(--red); }
+
+/* SCROLLBAR */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: var(--bg1); }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+::-webkit-scrollbar-thumb:hover { background: var(--teal); }
+
+/* SEPARATOR */
+.sep { height: 1px; background: var(--border); margin: 2px 0; }
+
+/* GLOW EFFECTS */
+.glow-teal { text-shadow: 0 0 20px var(--teal); }
+
+/* ANIMATION: scan effect on security mode */
+@keyframes scanDown {
+  0% { transform: translateY(-100%); opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { transform: translateY(100vh); opacity: 0; }
+}
+
+.scan-line {
+  position: fixed; left: 0; right: 0; height: 2px;
+  background: linear-gradient(90deg, transparent, var(--amber), transparent);
+  z-index: 999; pointer-events: none;
+  animation: scanDown 3s ease-in-out;
+}
+
+/* Table wrapper */
+.table-wrap { background: var(--bg1); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+
+/* Vuln details tooltip */
+.vuln-detail {
+  font-size: 10px; color: var(--red); margin-top: 3px;
+  font-family: var(--mono);
+}
+</style>
+</head>
+<body>
+
+<div class="layout">
+
+  <!-- ─── TOPBAR ─── -->
+  <header class="topbar">
+    <div class="logo">
+      <div class="logo-icon">⚡</div>
+      <div>
+        <div class="logo-text">QA GEMINI</div>
+        <div class="logo-sub">Mission Control</div>
+      </div>
+    </div>
+    <div class="topbar-sep"></div>
+    <div id="globalStatus" class="status-pill idle">
+      <div class="pulse"></div>
+      <span>IDLE</span>
+    </div>
+    <div class="topbar-right">
+      <span class="version-tag">v2.0 // GEMINI-2.0-FLASH</span>
+    </div>
+  </header>
+
+  <!-- ─── SIDEBAR ─── -->
+  <aside class="sidebar">
+
+    <!-- Config -->
+    <div class="sidebar-section">
+      <div class="sidebar-label">// Cible</div>
+      <div class="input-wrap">
+        <label>URL de l'application</label>
+        <input type="text" id="baseUrl" placeholder="http://localhost:5000" value="http://localhost:5000">
+      </div>
+      <div class="input-wrap" style="position:relative">
+        <label>Clé API Gemini</label>
+        <input type="password" id="apiKey" placeholder="AIzaSy...">
+        <button class="eye-btn" onclick="toggleKey()">👁</button>
+      </div>
+    </div>
+
+    <!-- Mode Tabs -->
+    <div class="mode-tabs">
+      <div class="mode-tab active-standard" id="tab-standard" onclick="switchMode('standard')">TESTS</div>
+      <div class="mode-tab" id="tab-security" onclick="switchMode('security')">SÉCURITÉ</div>
+      <div class="mode-tab" id="tab-sentinel" onclick="switchMode('sentinel')">SENTINELLE</div>
+    </div>
+
+    <!-- MODE: STANDARD -->
+    <div class="sidebar-section mode-content active" id="mode-standard">
+      <div class="sidebar-label" style="margin-top:4px">// Scénario</div>
+      <textarea class="scenario-area" id="scenarioInput"
+        placeholder="Décrivez en français ce que vous souhaitez tester...&#10;&#10;Ex: Tester la page d'accueil et l'API utilisateurs"></textarea>
+      <div class="examples-list">
+        <div class="example-chip" onclick="setExample('Tester la page d\'accueil et vérifier qu\'elle répond HTTP 200')">→ Tester la page d'accueil</div>
+        <div class="example-chip" onclick="setExample('Créer un utilisateur via POST /api/users avec email et mot de passe, vérifier la réponse JSON')">→ Créer un utilisateur API</div>
+        <div class="example-chip" onclick="setExample('Tester l\'authentification avec des identifiants valides puis invalides, vérifier les codes HTTP')">→ Tester l'auth login/logout</div>
+        <div class="example-chip" onclick="setExample('Vérifier que les routes inexistantes retournent 404 et que l\'API /health est accessible')">→ Vérifier routes & health</div>
+      </div>
+      <button class="exec-btn standard" id="runStandardBtn" onclick="runStandard()">
+        ▶ GÉNÉRER &amp; EXÉCUTER
+      </button>
+    </div>
+
+    <!-- MODE: SECURITY -->
+    <div class="sidebar-section mode-content" id="mode-security">
+      <div class="sidebar-label" style="margin-top:4px">// Audit OWASP</div>
+      <div class="input-wrap">
+        <label>Description de l'application (optionnel)</label>
+        <textarea class="scenario-area" id="secAppDesc" style="min-height:70px"
+          placeholder="Ex: API REST Flask avec authentification JWT et base SQLite. Endpoints: /api/users, /api/auth/login..."></textarea>
+      </div>
+      <div style="padding: 8px 0; font-size:10px; color: var(--text-muted); font-family: var(--mono);">
+        Gemini génère des tests ciblés pour :<br>
+        A01 Access Control · A02 Crypto · A03 Injection<br>
+        A05 Misconfiguration · A07 Auth Failures
+      </div>
+      <button class="exec-btn security" id="runSecurityBtn" onclick="runSecurity()">
+        🔍 LANCER L'AUDIT
+      </button>
+    </div>
+
+    <!-- MODE: SENTINEL -->
+    <div class="sidebar-section mode-content" id="mode-sentinel">
+      <div class="sidebar-label" style="margin-top:4px">// Régression</div>
+      <textarea class="scenario-area" id="sentinelScenario" style="min-height:70px"
+        placeholder="Scénario à surveiller en permanence..."></textarea>
+
+      <div id="baselineInfo" class="baseline-card no-baseline" style="margin-top:8px">
+        <div class="baseline-status">⬤ Aucune baseline</div>
+        <div class="baseline-meta">La 1ère exécution créera la référence</div>
+      </div>
+
+      <button class="exec-btn sentinel" id="runSentinelBtn" onclick="runSentinel()">
+        👁 SURVEILLER
+      </button>
+      <button class="reset-btn" style="width:100%; margin-top:6px" onclick="resetBaseline()">
+        🗑 Réinitialiser la baseline
+      </button>
+    </div>
+
+  </aside>
+
+  <!-- ─── MAIN PANEL ─── -->
+  <main class="main-panel">
+
+    <!-- Result Tabs -->
+    <div class="result-tabs">
+      <div class="result-tab active" onclick="switchResultTab('overview')" id="rtab-overview">Vue d'ensemble</div>
+      <div class="result-tab" onclick="switchResultTab('steps')" id="rtab-steps">
+        Étapes <span class="tab-badge ok" id="badge-steps">–</span>
+      </div>
+      <div class="result-tab" onclick="switchResultTab('regressions')" id="rtab-regressions" style="display:none">
+        Régressions <span class="tab-badge reg" id="badge-regressions">–</span>
+      </div>
+      <div class="result-tab" onclick="switchResultTab('vulns')" id="rtab-vulns" style="display:none">
+        Vulnérabilités <span class="tab-badge vuln" id="badge-vulns">–</span>
+      </div>
+      <div class="result-tab" onclick="switchResultTab('logs')" id="rtab-logs">Logs</div>
+    </div>
+
+    <div class="tab-panels">
+
+      <!-- OVERVIEW -->
+      <div class="tab-panel active" id="panel-overview">
+        <div id="statsRow"></div>
+        <div id="progressSection" style="display:none">
+          <div class="progress-wrap">
+            <div class="progress-header">
+              <span class="progress-title" id="progressTitle">En cours...</span>
+              <span class="progress-pct" id="progressPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="progressFill" style="width:0%"></div>
+            </div>
+          </div>
+        </div>
+        <div id="aiAnalysis" style="display:none" class="table-wrap" style="padding:14px">
+          <div style="padding:14px">
+            <div style="font-family:var(--mono);font-size:10px;color:var(--purple);margin-bottom:8px;">// ANALYSE IA</div>
+            <div id="aiAnalysisText" style="font-size:12px;color:var(--text-dim);line-height:1.6"></div>
+          </div>
+        </div>
+        <div id="emptyState" class="empty-state">
+          <div class="empty-icon">⚡</div>
+          <div class="empty-text">Mission Control prêt</div>
+          <div class="empty-sub">Configurez un scénario et lancez les tests</div>
+        </div>
+      </div>
+
+      <!-- STEPS -->
+      <div class="tab-panel" id="panel-steps">
+        <div class="table-wrap">
+          <table class="steps-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Action</th>
+                <th>Description</th>
+                <th>Statut</th>
+                <th>Message</th>
+                <th>ms</th>
+              </tr>
+            </thead>
+            <tbody id="stepsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- REGRESSIONS -->
+      <div class="tab-panel" id="panel-regressions">
+        <div id="regressionsContent">
+          <div class="empty-state">
+            <div class="empty-icon">🟢</div>
+            <div class="empty-text">Aucune régression détectée</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VULNS -->
+      <div class="tab-panel" id="panel-vulns">
+        <div class="table-wrap">
+          <table class="steps-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>OWASP</th>
+                <th>Vulnérabilité</th>
+                <th>Sévérité</th>
+                <th>Statut</th>
+                <th>Détails</th>
+              </tr>
+            </thead>
+            <tbody id="vulnsBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- LOGS -->
+      <div class="tab-panel" id="panel-logs">
+        <div class="log-stream" id="logStream"></div>
+      </div>
+
+    </div>
+  </main>
+
+</div>
+
+<script>
+// ─── STATE ────────────────────────────────────────────────────────────────────
+let currentMode = 'standard';
+let currentTab = 'overview';
+let eventSource = null;
+let allResults = [];
+let allRegressions = [];
+let allVulns = [];
+
+// ─── MODE SWITCHING ───────────────────────────────────────────────────────────
+function switchMode(mode) {
+  currentMode = mode;
+  document.querySelectorAll('.mode-tab').forEach(t => {
+    t.className = 'mode-tab';
+  });
+  document.querySelectorAll('.mode-content').forEach(c => c.classList.remove('active'));
+
+  const tabEl = document.getElementById('tab-' + mode);
+  tabEl.className = 'mode-tab active-' + mode;
+  document.getElementById('mode-' + mode).classList.add('active');
+
+  // Show/hide relevant result tabs
+  if (mode === 'sentinel') {
+    document.getElementById('rtab-regressions').style.display = 'flex';
+    document.getElementById('rtab-vulns').style.display = 'none';
+  } else if (mode === 'security') {
+    document.getElementById('rtab-regressions').style.display = 'none';
+    document.getElementById('rtab-vulns').style.display = 'flex';
+  } else {
+    document.getElementById('rtab-regressions').style.display = 'none';
+    document.getElementById('rtab-vulns').style.display = 'none';
+  }
+
+  // Load baseline info for sentinel
+  if (mode === 'sentinel') loadBaselineInfo();
+}
+
+function switchResultTab(tab) {
+  currentTab = tab;
+  document.querySelectorAll('.result-tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+  document.getElementById('rtab-' + tab).classList.add('active');
+  document.getElementById('panel-' + tab).classList.add('active');
+}
+
+// ─── HELPERS ──────────────────────────────────────────────────────────────────
+function toggleKey() {
+  const inp = document.getElementById('apiKey');
+  inp.type = inp.type === 'password' ? 'text' : 'password';
+}
+
+function setExample(text) {
+  document.getElementById('scenarioInput').value = text;
+}
+
+function setStatus(status, text) {
+  const el = document.getElementById('globalStatus');
+  el.className = 'status-pill ' + status;
+  el.innerHTML = `<div class="pulse"></div><span>${text}</span>`;
+}
+
+function log(msg, level = 'info') {
+  const stream = document.getElementById('logStream');
+  const ts = new Date().toLocaleTimeString('fr-FR');
+  const icons = {info:'·', success:'✓', error:'✗', warn:'!', ai:'◈', vuln:'⚠'};
+  const line = document.createElement('div');
+  line.className = 'log-line ' + level;
+  line.innerHTML = `<span class="ts">${ts}</span>${icons[level]||'·'} ${escHtml(msg)}`;
+  stream.appendChild(line);
+  stream.scrollTop = stream.scrollHeight;
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function clearResults() {
+  allResults = []; allRegressions = []; allVulns = [];
+  document.getElementById('stepsBody').innerHTML = '';
+  document.getElementById('vulnsBody').innerHTML = '';
+  document.getElementById('regressionsContent').innerHTML = '<div class="empty-state"><div class="empty-icon">🟢</div><div class="empty-text">Aucune régression détectée</div></div>';
+  document.getElementById('statsRow').innerHTML = '';
+  document.getElementById('progressSection').style.display = 'none';
+  document.getElementById('aiAnalysis').style.display = 'none';
+  document.getElementById('emptyState').style.display = 'flex';
+  document.getElementById('badge-steps').textContent = '–';
+  document.getElementById('badge-regressions').textContent = '–';
+  document.getElementById('badge-vulns').textContent = '–';
+}
+
+function setProgress(pct, mode = 'standard') {
+  const sec = document.getElementById('progressSection');
+  const fill = document.getElementById('progressFill');
+  const pctEl = document.getElementById('progressPct');
+  sec.style.display = 'block';
+  document.getElementById('emptyState').style.display = 'none';
+  fill.className = `progress-fill ${mode === 'security' ? 'security-fill' : mode === 'sentinel' ? 'sentinel-fill' : ''}`;
+  fill.style.width = pct + '%';
+  pctEl.textContent = Math.round(pct) + '%';
+}
+
+function disableButtons(disabled) {
+  ['runStandardBtn','runSecurityBtn','runSentinelBtn'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = disabled;
+  });
+}
+
+// ─── STATS RENDERING ─────────────────────────────────────────────────────────
+function renderStandardStats(results) {
+  const passed = results.filter(r => r.status === 'PASS').length;
+  const failed = results.filter(r => r.status === 'FAIL').length;
+  const errors = results.filter(r => r.status === 'ERROR').length;
+  const total = results.length;
+  const rate = total ? Math.round(passed/total*100) : 0;
+  const avgMs = total ? Math.round(results.reduce((a,r) => a + (r.duration_ms||0), 0)/total) : 0;
+
+  document.getElementById('statsRow').innerHTML = `
+    <div class="stats-row standard-stats">
+      <div class="stat-card accent-teal"><div class="stat-value">${total}</div><div class="stat-label">TOTAL</div></div>
+      <div class="stat-card accent-green"><div class="stat-value">${passed}</div><div class="stat-label">RÉUSSIS</div></div>
+      <div class="stat-card accent-red"><div class="stat-value">${failed}</div><div class="stat-label">ÉCHECS</div></div>
+      <div class="stat-card accent-amber"><div class="stat-value">${errors}</div><div class="stat-label">ERREURS</div></div>
+      <div class="stat-card ${rate===100?'accent-green':rate>=70?'accent-amber':'accent-red'}">
+        <div class="stat-value">${rate}%</div><div class="stat-label">TAUX</div>
+      </div>
+    </div>`;
+}
+
+function renderSecurityStats(score) {
+  const circumference = 2 * Math.PI * 26;
+  const offset = circumference - (score.score / 100) * circumference;
+  const ringColor = score.score >= 75 ? 'var(--green)' : score.score >= 50 ? 'var(--amber)' : 'var(--red)';
+
+  document.getElementById('statsRow').innerHTML = `
+    <div class="stats-row security-stats">
+      <div class="score-card">
+        <div class="score-ring-wrap">
+          <svg width="64" height="64" viewBox="0 0 60 60">
+            <circle class="score-ring-bg" cx="30" cy="30" r="26"/>
+            <circle class="score-ring-fill" cx="30" cy="30" r="26"
+              stroke="${ringColor}"
+              stroke-dasharray="${circumference}"
+              stroke-dashoffset="${offset}"/>
+          </svg>
+          <div class="score-text" style="color:${ringColor}">${score.score}</div>
+        </div>
+        <div class="score-info">
+          <div class="grade" style="color:${ringColor}">${score.grade}</div>
+          <div class="risk">Risque ${score.risk_level}</div>
+          <div class="checks-count">${score.total_checks} checks</div>
+        </div>
+      </div>
+      <div class="stat-card accent-green"><div class="stat-value">${score.passed}</div><div class="stat-label">PASS</div></div>
+      <div class="stat-card ${score.vulnerabilities>0?'accent-red':'accent-green'}">
+        <div class="stat-value">${score.vulnerabilities}</div><div class="stat-label">VULNÉRABILITÉS</div>
+      </div>
+      <div class="stat-card accent-amber"><div class="stat-value">${score.errors||0}</div><div class="stat-label">ERREURS</div></div>
+      <div class="stat-card accent-amber">
+        <div class="stat-value" style="font-size:14px">${Object.entries(score.by_severity||{}).map(([k,v])=>`${k[0]}:${v}`).join(' ')||'–'}</div>
+        <div class="stat-label">PAR SÉVÉRITÉ</div>
+      </div>
+    </div>`;
+}
+
+function renderSentinelStats(summary) {
+  const health = summary.health_status;
+  const healthColors = {HEALTHY:'var(--green)',DEGRADED:'var(--amber)',CRITICAL:'var(--red)'};
+  const hc = healthColors[health] || 'var(--text-dim)';
+
+  document.getElementById('statsRow').innerHTML = `
+    <div class="stats-row sentinel-stats">
+      <div class="stat-card" style="border-color:${hc};background:${hc}11">
+        <div class="stat-value" style="color:${hc};font-size:14px">${health}</div>
+        <div class="stat-label">SANTÉ</div>
+      </div>
+      <div class="stat-card accent-green"><div class="stat-value">${summary.passed}</div><div class="stat-label">RÉUSSIS</div></div>
+      <div class="stat-card ${summary.failed>0?'accent-red':''}">
+        <div class="stat-value">${summary.failed}</div><div class="stat-label">ÉCHECS</div>
+      </div>
+      <div class="stat-card ${summary.regressions_critical>0?'accent-red':summary.regressions_warning>0?'accent-amber':''}">
+        <div class="stat-value">${summary.regressions_total}</div><div class="stat-label">RÉGRESSIONS</div>
+      </div>
+      <div class="stat-card accent-red">
+        <div class="stat-value">${summary.regressions_critical}</div><div class="stat-label">CRITIQUES</div>
+      </div>
+    </div>`;
+}
+
+// ─── STEP ROW ─────────────────────────────────────────────────────────────────
+function addStepRow(r, idx) {
+  const tbody = document.getElementById('stepsBody');
+  const tr = document.createElement('tr');
+  tr.className = 'step-row';
+  tr.style.animationDelay = (idx * 0.05) + 's';
+  tr.innerHTML = `
+    <td style="font-family:var(--mono);font-size:11px;color:var(--text-muted)">${r.step||idx}</td>
+    <td><span class="action-tag">${r.action||''}</span></td>
+    <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.description||'')}</td>
+    <td><span class="badge ${r.status||'SKIP'}">${r.status||'SKIP'}</span></td>
+    <td style="font-size:11px;color:var(--text-dim);max-width:220px;overflow:hidden;text-overflow:ellipsis">${escHtml(r.message||'')}</td>
+    <td><span class="ms-tag">${r.duration_ms||0}</span></td>`;
+  tbody.appendChild(tr);
+  document.getElementById('badge-steps').textContent = tbody.rows.length;
+}
+
+function addVulnRow(r, idx) {
+  const tbody = document.getElementById('vulnsBody');
+  if (r.status !== 'VULN') return;
+  const tr = document.createElement('tr');
+  tr.className = 'step-row';
+  tr.innerHTML = `
+    <td style="font-family:var(--mono);font-size:10px;color:var(--text-muted)">${r.check_id||''}</td>
+    <td><span class="sev-badge MEDIUM">${r.owasp_id||'?'}</span></td>
+    <td style="font-size:11px;font-weight:500">${escHtml(r.name||r.description||'')}</td>
+    <td><span class="sev-badge ${r.severity}">${r.severity||'?'}</span></td>
+    <td><span class="badge VULN">VULN</span></td>
+    <td style="font-size:10px;color:var(--red);font-family:var(--mono);max-width:180px">${escHtml(r.vuln_details||r.message||'')}</td>`;
+  tbody.appendChild(tr);
+  const count = tbody.rows.length;
+  document.getElementById('badge-vulns').textContent = count;
+}
+
+function renderRegressions(regressions) {
+  const container = document.getElementById('regressionsContent');
+  if (!regressions || regressions.length === 0) {
+    container.innerHTML = '<div class="empty-state"><div class="empty-icon">🟢</div><div class="empty-text">Aucune régression détectée</div><div class="empty-sub">Votre application se comporte comme la baseline</div></div>';
+    document.getElementById('badge-regressions').textContent = '0';
+    return;
+  }
+
+  document.getElementById('badge-regressions').textContent = regressions.length;
+  const list = document.createElement('div');
+  list.className = 'regression-list';
+
+  regressions.forEach(r => {
+    const icons = {CRITICAL:'🔴', WARNING:'🟡', INFO:'🔵'};
+    const div = document.createElement('div');
+    div.className = `regression-card ${r.severity}`;
+    div.innerHTML = `
+      <div class="reg-icon">${icons[r.severity]||'⚪'}</div>
+      <div class="reg-main">
+        <div class="reg-type">${escHtml(r.label||r.type)}</div>
+        <div class="reg-endpoint">${escHtml(r.endpoint)}</div>
+        <div class="reg-detail">${escHtml(r.details||'')}</div>
+        <div class="reg-diff">
+          <span class="before">${escHtml(r.baseline)}</span>
+          <span class="arrow">→</span>
+          <span class="after">${escHtml(r.current)}</span>
+        </div>
+      </div>
+      <span class="sev-badge ${r.severity}">${r.severity}</span>`;
+    list.appendChild(div);
+  });
+
+  container.innerHTML = '';
+  container.appendChild(list);
+}
+
+// ─── RUN STANDARD ─────────────────────────────────────────────────────────────
+async function runStandard() {
+  const url = document.getElementById('baseUrl').value.trim();
+  const key = document.getElementById('apiKey').value.trim();
+  const scenario = document.getElementById('scenarioInput').value.trim();
+  if (!url || !scenario) return alert('URL et scénario requis');
+
+  clearResults();
+  disableButtons(true);
+  setStatus('running', 'EN COURS');
+  log('Démarrage — mode tests standards', 'info');
+  log(`Cible: ${url}`, 'info');
+
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource(`/run/standard?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&scenario=${encodeURIComponent(scenario)}`);
+
+  let stepIdx = 0;
+  let totalSteps = 0;
+
+  eventSource.onmessage = function(e) {
+    const data = JSON.parse(e.data);
+
+    if (data.type === 'plan') {
+      totalSteps = data.total;
+      log(`Plan généré: "${data.title}" — ${totalSteps} étapes`, 'ai');
+      setProgress(0);
+      document.getElementById('progressTitle').textContent = `Exécution — ${data.title}`;
+    } else if (data.type === 'step') {
+      stepIdx++;
+      const pct = (stepIdx / totalSteps) * 100;
+      setProgress(pct, 'standard');
+      allResults.push(data.result);
+      addStepRow(data.result, stepIdx);
+      const icon = data.result.status === 'PASS' ? '✓' : data.result.status === 'FAIL' ? '✗' : '!';
+      log(`[${stepIdx}/${totalSteps}] ${icon} ${data.result.description} — ${data.result.message}`,
+          data.result.status === 'PASS' ? 'success' : data.result.status === 'FAIL' ? 'error' : 'warn');
+    } else if (data.type === 'done') {
+      renderStandardStats(allResults);
+      if (data.analysis) {
+        document.getElementById('aiAnalysis').style.display = 'block';
+        document.getElementById('aiAnalysisText').textContent = data.analysis;
+        log('Analyse IA générée', 'ai');
+      }
+      const ok = allResults.every(r => r.status === 'PASS');
+      setStatus(ok ? 'done-ok' : 'done-fail', ok ? 'SUCCÈS' : 'ÉCHECS');
+      log(`Tests terminés — ${data.summary.passed}/${data.summary.total} réussis`, ok ? 'success' : 'error');
+      disableButtons(false);
+      eventSource.close();
+    } else if (data.type === 'error') {
+      log('Erreur: ' + data.message, 'error');
+      setStatus('done-fail', 'ERREUR');
+      disableButtons(false);
+      eventSource.close();
+    }
+  };
+
+  eventSource.onerror = function() {
+    setStatus('idle', 'IDLE');
+    disableButtons(false);
+    if (eventSource.readyState === EventSource.CLOSED) return;
+    log('Connexion SSE perdue', 'error');
+  };
+}
+
+// ─── RUN SECURITY ─────────────────────────────────────────────────────────────
+async function runSecurity() {
+  const url = document.getElementById('baseUrl').value.trim();
+  const key = document.getElementById('apiKey').value.trim();
+  const desc = document.getElementById('secAppDesc').value.trim();
+  if (!url) return alert('URL requise');
+
+  clearResults();
+  disableButtons(true);
+  setStatus('running', 'AUDIT');
+  document.getElementById('rtab-vulns').style.display = 'flex';
+
+  // Scan line animation
+  const scanEl = document.createElement('div');
+  scanEl.className = 'scan-line';
+  document.body.appendChild(scanEl);
+  setTimeout(() => scanEl.remove(), 3500);
+
+  log('Démarrage audit de sécurité OWASP', 'ai');
+  log(`Cible: ${url}`, 'info');
+
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource(`/run/security?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&desc=${encodeURIComponent(desc)}`);
+
+  let checkIdx = 0, totalChecks = 0;
+
+  eventSource.onmessage = function(e) {
+    const data = JSON.parse(e.data);
+
+    if (data.type === 'plan') {
+      totalChecks = data.total;
+      log(`Plan d'audit: ${totalChecks} checks OWASP générés`, 'ai');
+      setProgress(0, 'security');
+      document.getElementById('progressTitle').textContent = `Audit OWASP — ${totalChecks} checks`;
+    } else if (data.type === 'check') {
+      checkIdx++;
+      setProgress((checkIdx / totalChecks) * 100, 'security');
+      allResults.push(data.result);
+      addStepRow({
+        step: checkIdx,
+        action: data.result.owasp_id || 'SEC',
+        description: data.result.name,
+        status: data.result.status,
+        message: data.result.message,
+        duration_ms: data.result.duration_ms,
+      }, checkIdx);
+      if (data.result.status === 'VULN') {
+        allVulns.push(data.result);
+        addVulnRow(data.result, checkIdx);
+        log(`⚠ VULNÉRABILITÉ [${data.result.severity}]: ${data.result.name} — ${data.result.message}`, 'vuln');
+        switchResultTab('vulns');
+      } else {
+        log(`[${checkIdx}/${totalChecks}] ${data.result.name}: ${data.result.message}`,
+          data.result.status === 'PASS' ? 'success' : 'warn');
+      }
+    } else if (data.type === 'done') {
+      renderSecurityStats(data.score);
+      const vulnCount = allVulns.length;
+      const status = vulnCount === 0 ? 'done-ok' : data.score.grade === 'F' ? 'done-fail' : 'done-warn';
+      setStatus(status, `SCORE ${data.score.score}/100`);
+      log(`Audit terminé — Score: ${data.score.score}/100 (${data.score.grade}) — ${vulnCount} vulnérabilité(s)`,
+          vulnCount === 0 ? 'success' : 'vuln');
+      disableButtons(false);
+      eventSource.close();
+    } else if (data.type === 'error') {
+      log('Erreur: ' + data.message, 'error');
+      setStatus('idle', 'IDLE');
+      disableButtons(false);
+      eventSource.close();
+    }
+  };
+}
+
+// ─── RUN SENTINEL ─────────────────────────────────────────────────────────────
+async function runSentinel() {
+  const url = document.getElementById('baseUrl').value.trim();
+  const key = document.getElementById('apiKey').value.trim();
+  const scenario = document.getElementById('sentinelScenario').value.trim();
+  if (!url || !scenario) return alert('URL et scénario requis');
+
+  clearResults();
+  disableButtons(true);
+  setStatus('running', 'SENTINELLE');
+  document.getElementById('rtab-regressions').style.display = 'flex';
+  log('Démarrage mode Sentinelle', 'ai');
+
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource(`/run/sentinel?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&scenario=${encodeURIComponent(scenario)}`);
+
+  let stepIdx = 0, totalSteps = 0;
+
+  eventSource.onmessage = function(e) {
+    const data = JSON.parse(e.data);
+
+    if (data.type === 'plan') {
+      totalSteps = data.total;
+      setProgress(0, 'sentinel');
+      log(`Plan Sentinelle: ${totalSteps} étapes`, 'ai');
+    } else if (data.type === 'step') {
+      stepIdx++;
+      setProgress((stepIdx/totalSteps)*100, 'sentinel');
+      allResults.push(data.result);
+      addStepRow(data.result, stepIdx);
+      log(`[${stepIdx}/${totalSteps}] ${data.result.description} — ${data.result.message}`,
+          data.result.status === 'PASS' ? 'success' : 'error');
+    } else if (data.type === 'done') {
+      allRegressions = data.regressions;
+      renderSentinelStats(data.summary);
+      renderRegressions(data.regressions);
+      updateBaselineInfo(data.baseline_info);
+
+      const health = data.summary.health_status;
+      const statusMap = {HEALTHY:'done-ok', DEGRADED:'done-warn', CRITICAL:'done-fail'};
+      setStatus(statusMap[health]||'idle', health);
+
+      if (data.regressions.length > 0) {
+        log(`${data.regressions.length} régression(s) détectée(s)!`, 'warn');
+        switchResultTab('regressions');
+      } else {
+        log('Aucune régression — baseline confirmée', 'success');
+      }
+
+      if (data.baseline_info && !data.baseline_info.exists) {
+        log('✅ Baseline créée — référence pour les prochains tests', 'success');
+      }
+      disableButtons(false);
+      eventSource.close();
+    } else if (data.type === 'error') {
+      log('Erreur: ' + data.message, 'error');
+      setStatus('idle', 'IDLE');
+      disableButtons(false);
+      eventSource.close();
+    }
+  };
+}
+
+// ─── BASELINE ─────────────────────────────────────────────────────────────────
+async function loadBaselineInfo() {
+  const url = document.getElementById('baseUrl').value.trim();
+  if (!url) return;
+  try {
+    const resp = await fetch(`/baseline/info?url=${encodeURIComponent(url)}`);
+    const data = await resp.json();
+    updateBaselineInfo(data);
+  } catch(e) {}
+}
+
+function updateBaselineInfo(info) {
+  const card = document.getElementById('baselineInfo');
+  if (!info || !info.exists) {
+    card.className = 'baseline-card no-baseline';
+    card.innerHTML = `
+      <div class="baseline-status">⬤ Aucune baseline</div>
+      <div class="baseline-meta">La 1ère exécution créera la référence</div>`;
+  } else {
+    const d = new Date(info.created_at).toLocaleString('fr-FR');
+    card.className = 'baseline-card has-baseline';
+    card.innerHTML = `
+      <div class="baseline-status">⬤ Baseline active</div>
+      <div class="baseline-meta">Créée le ${d}</div>
+      <div class="baseline-meta">${info.steps_count||'?'} étapes · "${info.plan_title||''}"</div>`;
+  }
+}
+
+async function resetBaseline() {
+  const url = document.getElementById('baseUrl').value.trim();
+  if (!url) return;
+  if (!confirm('Supprimer la baseline ? La prochaine exécution créera une nouvelle référence.')) return;
+  await fetch(`/baseline/delete?url=${encodeURIComponent(url)}`, {method:'POST'});
+  log('Baseline supprimée', 'warn');
+  loadBaselineInfo();
+}
+
+// ─── INIT ─────────────────────────────────────────────────────────────────────
+document.getElementById('baseUrl').addEventListener('blur', () => {
+  if (currentMode === 'sentinel') loadBaselineInfo();
+});
+</script>
+
+</body>
+</html>

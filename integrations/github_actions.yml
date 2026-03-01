@@ -1,0 +1,162 @@
+# .github/workflows/qa-gemini.yml
+# Intégration CI/CD — QA Gemini Tool
+# Exécute les tests QA et l'audit de sécurité à chaque PR / push
+
+name: QA Gemini — Tests & Sécurité
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    # Surveillance sentinelle tous les jours à 7h UTC
+    - cron: '0 7 * * *'
+
+env:
+  APP_URL: ${{ secrets.APP_URL || 'http://localhost:5000' }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+jobs:
+  # ─── Job 1: Tests fonctionnels ────────────────────────────────────────────
+  qa-tests:
+    name: Tests QA — Mode Standard
+    runs-on: ubuntu-latest
+    services:
+      app:
+        image: your-app-image:latest   # Remplacez par votre image Docker
+        ports: ['5000:5000']
+        options: --health-cmd="curl -f http://localhost:5000/health" --health-interval=5s
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Installer QA Gemini Tool
+        run: |
+          pip install -r requirements.txt
+
+      - name: Attendre que l'app démarre
+        run: |
+          timeout 30 bash -c 'until curl -sf ${{ env.APP_URL }}/health; do sleep 2; done'
+
+      - name: Exécuter les tests QA
+        run: |
+          python main.py cli \
+            --url ${{ env.APP_URL }} \
+            --scenario "Tester les routes principales: page d'accueil, API utilisateurs, authentification. Vérifier les codes HTTP et le contenu JSON." \
+            --output qa_reports/report_ci.html
+
+      - name: Upload rapport HTML
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-report-${{ github.run_number }}
+          path: qa_reports/
+          retention-days: 30
+
+  # ─── Job 2: Audit de sécurité ─────────────────────────────────────────────
+  security-audit:
+    name: Audit Sécurité OWASP
+    runs-on: ubuntu-latest
+    needs: qa-tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+
+      - run: pip install -r requirements.txt
+
+      - name: Lancer l'audit OWASP
+        run: |
+          python main.py cli \
+            --url ${{ env.APP_URL }} \
+            --mode security \
+            --output qa_reports/security_audit.json
+
+      - name: Vérifier le score de sécurité minimum
+        run: |
+          python -c "
+          import json, sys
+          with open('qa_reports/security_audit.json') as f:
+              report = json.load(f)
+          score = report.get('security_score', {}).get('score', 0)
+          print(f'Score de sécurité: {score}/100')
+          if score < 60:
+              print('❌ Score insuffisant (minimum requis: 60/100)')
+              sys.exit(1)
+          print('✅ Score de sécurité acceptable')
+          "
+
+      - name: Upload rapport de sécurité
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: security-audit-${{ github.run_number }}
+          path: qa_reports/security_audit.json
+
+  # ─── Job 3: Sentinelle (surveillance continue) ────────────────────────────
+  sentinel-monitor:
+    name: Sentinelle — Détection de régressions
+    runs-on: ubuntu-latest
+    if: github.event_name == 'schedule' || github.event_name == 'push'
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+
+      - run: pip install -r requirements.txt
+
+      - name: Restaurer la baseline Sentinelle
+        uses: actions/cache@v4
+        with:
+          path: qa_baselines/
+          key: sentinel-baseline-${{ env.APP_URL }}
+          restore-keys: sentinel-baseline-
+
+      - name: Lancer la surveillance Sentinelle
+        run: |
+          python main.py cli \
+            --url ${{ env.APP_URL }} \
+            --mode sentinel \
+            --scenario "Surveiller les routes critiques: page d'accueil, /api/users, /health. Vérifier les temps de réponse et la structure JSON." \
+            --output qa_reports/sentinel_report.json
+
+      - name: Sauvegarder la baseline mise à jour
+        uses: actions/cache@v4
+        with:
+          path: qa_baselines/
+          key: sentinel-baseline-${{ env.APP_URL }}
+
+      - name: Alerter en cas de régression critique
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = JSON.parse(fs.readFileSync('qa_reports/sentinel_report.json'));
+            const regressions = report.regressions?.filter(r => r.severity === 'CRITICAL') || [];
+            if (regressions.length > 0) {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: `🚨 Régressions critiques détectées — ${new Date().toLocaleDateString('fr-FR')}`,
+                body: `## Rapport Sentinelle\n\n${regressions.map(r => `- **${r.label}** sur \`${r.endpoint}\`: ${r.details}`).join('\n')}`,
+                labels: ['bug', 'regression', 'qa']
+              });
+            }
+
+      - name: Upload rapport Sentinelle
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sentinel-report-${{ github.run_number }}
+          path: qa_reports/sentinel_report.json

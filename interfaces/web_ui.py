@@ -1,0 +1,368 @@
+"""
+interfaces/web_ui.py
+Serveur web Flask — Dashboard Mission Control.
+Utilise Server-Sent Events (SSE) pour le streaming des résultats en temps réel.
+"""
+
+import os
+import sys
+import json
+import threading
+import webbrowser
+import time
+from flask import Flask, request, Response, send_from_directory, jsonify
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.gemini_agent import GeminiAgent
+from core.test_executor import TestExecutor
+from core.sentinel import SentinelRunner
+from core.security_auditor import SecurityAuditor
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
+
+app = Flask(__name__, static_folder=STATIC_DIR)
+app.config["SECRET_KEY"] = os.urandom(16)
+
+
+def sse_event(data: dict) -> str:
+    """Formate un event SSE."""
+    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+# ─── DASHBOARD ────────────────────────────────────────────────────────────────
+@app.route("/")
+def index():
+    return send_from_directory(STATIC_DIR, "index.html")
+
+
+# ─── RUN STANDARD ─────────────────────────────────────────────────────────────
+@app.route("/run/standard")
+def run_standard():
+    base_url = request.args.get("url", "").strip()
+    api_key = request.args.get("key", "").strip() or os.environ.get("GEMINI_API_KEY", "")
+    scenario = request.args.get("scenario", "").strip()
+
+    def generate():
+        try:
+            # 1. Génération du plan
+            agent = GeminiAgent(api_key)
+            test_plan = agent.generate_test_plan(scenario, base_url)
+            steps = test_plan.get("steps", [])
+
+            yield sse_event({
+                "type": "plan",
+                "title": test_plan.get("scenario_title", "Test"),
+                "total": len(steps),
+            })
+
+            # 2. Exécution step par step
+            executor = TestExecutor(base_url)
+            all_results = []
+
+            for i, step_def in enumerate(steps):
+                result_obj = executor._execute_step(step_def)
+                result = result_obj.to_dict()
+                all_results.append(result)
+
+                yield sse_event({"type": "step", "result": result})
+                time.sleep(0.05)
+
+            # 3. Analyse IA
+            analysis = ""
+            try:
+                analysis = agent.analyze_results(test_plan, all_results)
+            except Exception:
+                pass
+
+            passed = sum(1 for r in all_results if r.get("status") == "PASS")
+            total = len(all_results)
+
+            yield sse_event({
+                "type": "done",
+                "analysis": analysis,
+                "summary": {
+                    "passed": passed,
+                    "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
+                    "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+                    "total": total,
+                },
+            })
+
+        except Exception as e:
+            yield sse_event({"type": "error", "message": str(e)})
+
+    return Response(generate(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ─── RUN SECURITY ─────────────────────────────────────────────────────────────
+@app.route("/run/security")
+def run_security():
+    base_url = request.args.get("url", "").strip()
+    api_key = request.args.get("key", "").strip() or os.environ.get("GEMINI_API_KEY", "")
+    app_desc = request.args.get("desc", "").strip()
+
+    def generate():
+        try:
+            auditor = SecurityAuditor(base_url, api_key)
+
+            # Génération du plan d'audit
+            audit_plan = auditor.generate_audit_plan(app_desc)
+
+            # Compter tous les checks
+            all_check_defs = []
+            for cat in audit_plan.get("owasp_checks", []):
+                for check in cat.get("checks", []):
+                    check["_cat"] = cat.get("category", "")
+                    check["_owasp"] = cat.get("id", "")
+                    all_check_defs.append(check)
+
+            yield sse_event({
+                "type": "plan",
+                "title": audit_plan.get("audit_title", "Audit"),
+                "total": len(all_check_defs),
+            })
+
+            # Exécution check par check
+            all_results = []
+            for i, check_def in enumerate(all_check_defs):
+                from core.security_auditor import SecurityCheck
+                check = SecurityCheck(check_def)
+                auditor._run_check(check)
+                result = check.to_dict()
+                result["category"] = check_def.get("_cat", "")
+                result["owasp_id"] = check_def.get("_owasp", "")
+                all_results.append(result)
+
+                yield sse_event({"type": "check", "result": result})
+                time.sleep(0.08)
+
+            score = auditor.calculate_score(all_results)
+            yield sse_event({"type": "done", "score": score})
+
+        except Exception as e:
+            yield sse_event({"type": "error", "message": str(e)})
+
+    return Response(generate(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ─── RUN SENTINEL ─────────────────────────────────────────────────────────────
+@app.route("/run/sentinel")
+def run_sentinel():
+    base_url = request.args.get("url", "").strip()
+    api_key = request.args.get("key", "").strip() or os.environ.get("GEMINI_API_KEY", "")
+    scenario = request.args.get("scenario", "").strip()
+
+    def generate():
+        try:
+            # Génération du plan de test
+            agent = GeminiAgent(api_key)
+            test_plan = agent.generate_test_plan(scenario, base_url)
+            steps = test_plan.get("steps", [])
+
+            yield sse_event({
+                "type": "plan",
+                "title": test_plan.get("scenario_title", "Sentinelle"),
+                "total": len(steps),
+            })
+
+            # Exécution avec Sentinel
+            sentinel = SentinelRunner(base_url)
+            results_buffer = []
+
+            def on_progress(result, idx, total):
+                results_buffer.append(result)
+
+            # Lancer l'exécution complète (streaming manuel)
+            import requests as req_lib
+            from urllib.parse import urljoin
+            from core.sentinel import BaselineSnapshot
+
+            session = req_lib.Session()
+            session.headers.update({"User-Agent": "QA-Gemini-Sentinel/1.0"})
+            last_response = None
+            last_json = None
+            current_snapshot = BaselineSnapshot(base_url, test_plan.get("scenario_title", ""))
+            all_results = []
+
+            for i, step_def in enumerate(steps):
+                action = step_def.get("action", "")
+                endpoint = step_def.get("endpoint", "/")
+                start_ts = time.time()
+                result = {
+                    "step": step_def.get("step", i + 1),
+                    "action": action,
+                    "description": step_def.get("description", ""),
+                    "status": "SKIP",
+                    "message": "",
+                    "duration_ms": 0,
+                    "response_status": None,
+                    "body_size": 0,
+                    "json_keys": [],
+                }
+
+                try:
+                    if action in ("GET_REQUEST", "POST_REQUEST", "PUT_REQUEST", "DELETE_REQUEST"):
+                        method = action.replace("_REQUEST", "")
+                        url = urljoin(base_url.rstrip("/") + "/", endpoint.lstrip("/"))
+                        kwargs = {"timeout": 10, "verify": False, "allow_redirects": True}
+                        if step_def.get("data") and action in ("POST_REQUEST", "PUT_REQUEST"):
+                            kwargs["json"] = step_def["data"]
+
+                        resp = session.request(method, url, **kwargs)
+                        last_response = resp
+                        dur = int((time.time() - start_ts) * 1000)
+
+                        body_size = len(resp.content)
+                        json_keys = []
+                        try:
+                            bj = resp.json()
+                            json_keys = list(bj.keys()) if isinstance(bj, dict) else []
+                            last_json = bj
+                        except Exception:
+                            last_json = None
+
+                        current_snapshot.add_step(
+                            endpoint=endpoint, method=method,
+                            status_code=resp.status_code, duration_ms=dur,
+                            body_size=body_size, json_keys=json_keys,
+                        )
+
+                        result.update({
+                            "status": "PASS",
+                            "response_status": resp.status_code,
+                            "duration_ms": dur,
+                            "body_size": body_size,
+                            "json_keys": json_keys,
+                            "message": f"{method} {endpoint} → {resp.status_code} ({dur}ms)",
+                        })
+
+                    elif action == "CHECK_STATUS" and last_response:
+                        expected = step_def.get("expected_status", 200)
+                        actual = last_response.status_code
+                        passed = actual == expected
+                        result.update({"status": "PASS" if passed else "FAIL",
+                                       "response_status": actual,
+                                       "message": f"HTTP {actual} {'= ✓' if passed else f'≠ {expected} ✗'}"})
+
+                    elif action == "CHECK_CONTENT" and last_response:
+                        text = step_def.get("text", "")
+                        found = text.lower() in last_response.text.lower()
+                        result.update({"status": "PASS" if found else "FAIL",
+                                       "message": f"'{text}' {'trouvé ✓' if found else 'introuvable ✗'}"})
+                    else:
+                        result["status"] = "PASS"
+                        result["message"] = f"Action '{action}'"
+
+                except Exception as e:
+                    result["status"] = "ERROR"
+                    result["message"] = str(e)[:100]
+
+                result["duration_ms"] = result.get("duration_ms") or int((time.time() - start_ts) * 1000)
+                all_results.append(result)
+                yield sse_event({"type": "step", "result": result})
+                time.sleep(0.05)
+
+            # Comparaison baseline
+            baseline = sentinel.load_baseline()
+            regressions = []
+            baseline_info = None
+
+            if baseline:
+                regressions = sentinel._compare(baseline, current_snapshot)
+                baseline_info = {
+                    "exists": True,
+                    "created_at": baseline.created_at,
+                    "plan_title": baseline.plan_title,
+                    "steps_count": len(baseline.steps),
+                }
+            else:
+                sentinel.save_baseline(current_snapshot)
+                baseline_info = {
+                    "exists": False,
+                    "message": "Baseline créée — référence pour les prochains tests",
+                }
+
+            passed = sum(1 for r in all_results if r.get("status") == "PASS")
+            reg_list = [r.to_dict() for r in regressions]
+            reg_critical = sum(1 for r in reg_list if r.get("severity") == "CRITICAL")
+            reg_warn = sum(1 for r in reg_list if r.get("severity") == "WARNING")
+
+            health = "HEALTHY"
+            if reg_critical > 0 or sum(1 for r in all_results if r.get("status") == "FAIL") > 2:
+                health = "CRITICAL"
+            elif reg_warn > 0 or sum(1 for r in all_results if r.get("status") == "FAIL") > 0:
+                health = "DEGRADED"
+
+            yield sse_event({
+                "type": "done",
+                "regressions": reg_list,
+                "baseline_info": baseline_info,
+                "summary": {
+                    "total_steps": len(all_results),
+                    "passed": passed,
+                    "failed": sum(1 for r in all_results if r.get("status") in ("FAIL", "ERROR")),
+                    "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+                    "regressions_total": len(reg_list),
+                    "regressions_critical": reg_critical,
+                    "regressions_warning": reg_warn,
+                    "health_status": health,
+                },
+            })
+
+        except Exception as e:
+            yield sse_event({"type": "error", "message": str(e)})
+
+    return Response(generate(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ─── BASELINE API ─────────────────────────────────────────────────────────────
+@app.route("/baseline/info")
+def baseline_info():
+    base_url = request.args.get("url", "").strip()
+    sentinel = SentinelRunner(base_url)
+    info = sentinel.get_baseline_info()
+    if info:
+        info["exists"] = True
+        return jsonify(info)
+    return jsonify({"exists": False})
+
+
+@app.route("/baseline/delete", methods=["POST"])
+def baseline_delete():
+    base_url = request.args.get("url", "").strip()
+    sentinel = SentinelRunner(base_url)
+    sentinel.delete_baseline()
+    return jsonify({"ok": True})
+
+
+# ─── LAUNCH ───────────────────────────────────────────────────────────────────
+def launch_web(port: int = 7777, open_browser: bool = True):
+    """Lance le serveur web et ouvre le navigateur."""
+    print(f"\n{'='*55}")
+    print(f"  🤖 QA Gemini Tool — Mission Control")
+    print(f"  Dashboard : http://localhost:{port}")
+    print(f"{'='*55}")
+    print(f"  Ctrl+C pour arrêter")
+    print()
+
+    if open_browser:
+        def _open():
+            time.sleep(1.2)
+            webbrowser.open(f"http://localhost:{port}")
+        threading.Thread(target=_open, daemon=True).start()
+
+    app.run(
+        host="127.0.0.1",
+        port=port,
+        debug=False,
+        threaded=True,
+        use_reloader=False,
+    )
+
+
+if __name__ == "__main__":
+    launch_web()

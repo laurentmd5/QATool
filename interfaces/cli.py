@@ -1,0 +1,650 @@
+"""
+interfaces/cli.py
+Interface CLI v2 — supporte les trois modes : standard, security, sentinel.
+Gère : --output (HTML/JSON/TXT), --reset-baseline, --preset.
+Utilise Rich si disponible, fallback texte sinon.
+"""
+
+import os
+import sys
+import time
+import getpass
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.gemini_agent import GeminiAgent
+from core.test_executor import TestExecutor
+from core.security_auditor import SecurityAuditor, SecurityCheck
+from core.sentinel import SentinelRunner, BaselineSnapshot
+from core.reporter import Reporter
+
+# Rich optionnel
+try:
+    from rich.console import Console
+    from rich.panel import Panel
+    from rich.table import Table
+    from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn
+    from rich.prompt import Prompt, Confirm
+    from rich.rule import Rule
+    from rich.text import Text
+    HAS_RICH = True
+except ImportError:
+    HAS_RICH = False
+
+
+def launch_cli(args):
+    cli = CLIv2()
+    cli.run(args)
+
+
+class CLIv2:
+    """Interface terminal complète pour QA Gemini Tool v2."""
+
+    def __init__(self):
+        self.console = Console() if HAS_RICH else None
+        self.reporter = Reporter()
+
+    # ── Affichage ──────────────────────────────────────────────────────────────
+
+    def print(self, msg, style=None):
+        if HAS_RICH:
+            self.console.print(msg, style=style)
+        else:
+            print(msg)
+
+    def print_banner(self):
+        if HAS_RICH:
+            self.console.print(Panel(
+                Text.from_markup(
+                    "[bold cyan]⚡ QA Gemini Tool v2 — Mission Control[/bold cyan]\n"
+                    "[dim]Tests QA · Audit Sécurité OWASP · Surveillance Sentinelle[/dim]"
+                ),
+                border_style="cyan", padding=(1, 4)
+            ))
+        else:
+            print("=" * 60)
+            print("  ⚡ QA GEMINI TOOL v2 — Mission Control")
+            print("  Tests · Sécurité OWASP · Sentinelle")
+            print("=" * 60)
+        self.print("")
+
+    def log(self, msg, style=None):
+        ts = datetime.now().strftime("%H:%M:%S")
+        if HAS_RICH:
+            self.console.print(f"[dim]{ts}[/dim]  {msg}", style=style)
+        else:
+            print(f"[{ts}] {msg}")
+
+    def section(self, title):
+        if HAS_RICH:
+            self.console.rule(f"[bold]{title}[/bold]")
+        else:
+            print(f"\n{'─'*60}\n  {title}\n{'─'*60}")
+
+    def ask(self, prompt, default=None, password=False):
+        if HAS_RICH:
+            if password:
+                return Prompt.ask(prompt, password=True, default=default or "")
+            return Prompt.ask(prompt, default=default or "")
+        if password:
+            return getpass.getpass(f"{prompt}: ") or default or ""
+        val = input(f"{prompt} [{default}]: " if default else f"{prompt}: ")
+        return val.strip() or default or ""
+
+    def confirm(self, msg, default=True):
+        if HAS_RICH:
+            return Confirm.ask(msg, default=default)
+        ans = input(f"{msg} ({'o' if default else 'n'}/{'n' if default else 'o'}): ").lower()
+        return ans in ("o", "oui", "y", "yes") if ans else default
+
+    # ── Entrée principale ──────────────────────────────────────────────────────
+
+    def run(self, args):
+        self.print_banner()
+
+        # Résoudre les valeurs manquantes
+        base_url = getattr(args, "url", None) or self.ask("🌐 URL de l'application", "http://localhost:5000")
+        api_key  = (
+            getattr(args, "api_key", None)
+            or os.environ.get("GEMINI_API_KEY", "")
+            or self.ask("🔑 Clé API Gemini", password=True)
+        )
+        mode = getattr(args, "mode", "standard")
+        output_path = getattr(args, "output", None)
+        reset_baseline = getattr(args, "reset_baseline", False)
+
+        # Vérification de connectivité
+        self._check_connectivity(base_url)
+
+        # Boucle interactive (si pas de scénario passé en argument)
+        scenario_arg = getattr(args, "scenario", None)
+
+        while True:
+            if mode == "security":
+                self._run_security(base_url, api_key, output_path)
+            elif mode == "sentinel":
+                scenario = scenario_arg or self._ask_scenario(mode)
+                if scenario.lower() in ("quit", "exit", "q"):
+                    break
+                self._run_sentinel(base_url, api_key, scenario, output_path, reset_baseline)
+            else:
+                scenario = scenario_arg or self._ask_scenario(mode)
+                if scenario.lower() in ("quit", "exit", "q"):
+                    break
+                self._run_standard(base_url, api_key, scenario, output_path)
+
+            # Si tout vient des args, on ne boucle pas
+            if scenario_arg or mode == "security":
+                break
+
+            if not self.confirm("\n🔄 Lancer un autre test ?", default=True):
+                break
+            reset_baseline = False  # Ne pas re-supprimer la baseline en boucle
+            scenario_arg = None     # Redemander le scénario
+
+        self.print("\n[cyan]👋 Au revoir ![/cyan]" if HAS_RICH else "\n👋 Au revoir !")
+
+    # ── Mode Standard ──────────────────────────────────────────────────────────
+
+    def _run_standard(self, base_url: str, api_key: str, scenario: str, output_path: str = None):
+        self.section("Tests QA — Mode Standard")
+
+        # 1. Générer le plan
+        test_plan = self._generate_plan(api_key, base_url, scenario)
+        if not test_plan:
+            return
+
+        self._display_plan_table(test_plan)
+
+        if not self.confirm("\n▶️  Exécuter ce plan ?"):
+            self.log("Exécution annulée.", style="yellow")
+            return
+
+        # 2. Exécuter
+        executor = TestExecutor(base_url)
+        all_results = []
+
+        if HAS_RICH:
+            steps = test_plan.get("steps", [])
+            with Progress(
+                SpinnerColumn(), TextColumn("{task.description}"),
+                BarColumn(bar_width=30), TextColumn("{task.completed}/{task.total}"),
+                console=self.console
+            ) as progress:
+                task = progress.add_task("⚡ Exécution...", total=len(steps))
+                for step_def in steps:
+                    r = executor._execute_step(step_def)
+                    all_results.append(r.to_dict())
+                    icon = "✅" if r.status == "PASS" else "❌" if r.status == "FAIL" else "⚠️"
+                    progress.update(task, advance=1,
+                                    description=f"{icon} {r.description[:45]}")
+                    time.sleep(0.05)
+        else:
+            for i, step_def in enumerate(test_plan.get("steps", []), 1):
+                r = executor._execute_step(step_def)
+                all_results.append(r.to_dict())
+                icon = "✅" if r.status == "PASS" else "❌"
+                print(f"  {icon} [{i}] {r.description} — {r.message}")
+                time.sleep(0.05)
+
+        # 3. Résultats
+        self._print_standard_summary(all_results)
+
+        # 4. Analyse IA
+        ai_analysis = ""
+        try:
+            agent = GeminiAgent(api_key)
+            self.log("🧠 Analyse IA des résultats...", style="dim")
+            ai_analysis = agent.analyze_results(test_plan, all_results)
+            self.print(f"\n[purple]🧠 Analyse IA :[/purple] {ai_analysis}" if HAS_RICH
+                       else f"\n🧠 Analyse IA : {ai_analysis}")
+        except Exception:
+            pass
+
+        # 5. Rapport
+        self._save_output(output_path, "standard", test_plan, all_results, base_url,
+                          ai_analysis=ai_analysis)
+
+    # ── Mode Security ─────────────────────────────────────────────────────────
+
+    def _run_security(self, base_url: str, api_key: str, output_path: str = None):
+        self.section("Audit de Sécurité OWASP")
+
+        app_desc = self.ask("📋 Description de l'application (optionnel)", default="")
+
+        if HAS_RICH:
+            self.console.print("[dim]Génération du plan d'audit par Gemini...[/dim]")
+        else:
+            print("Génération du plan d'audit...")
+
+        # 1. Générer le plan d'audit
+        try:
+            auditor = SecurityAuditor(base_url, api_key)
+            audit_plan = auditor.generate_audit_plan(app_desc)
+        except Exception as e:
+            self.log(f"❌ Erreur : {e}", style="red")
+            return
+
+        # Compter les checks
+        all_check_defs = []
+        for cat in audit_plan.get("owasp_checks", []):
+            for check in cat.get("checks", []):
+                check["_cat"] = cat.get("category", "")
+                check["_owasp"] = cat.get("id", "")
+                all_check_defs.append(check)
+
+        total = len(all_check_defs)
+        self.log(f"✅ Plan généré : {total} checks OWASP", style="green" if HAS_RICH else None)
+
+        # 2. Exécuter les checks
+        all_results = []
+        vulns = []
+
+        if HAS_RICH:
+            with Progress(
+                SpinnerColumn(), TextColumn("{task.description}"),
+                BarColumn(bar_width=30), TextColumn("{task.completed}/{task.total}"),
+                console=self.console
+            ) as progress:
+                task = progress.add_task("🔍 Audit en cours...", total=total)
+                for check_def in all_check_defs:
+                    check = SecurityCheck(check_def)
+                    auditor._run_check(check)
+                    r = check.to_dict()
+                    r["category"] = check_def.get("_cat", "")
+                    r["owasp_id"]  = check_def.get("_owasp", "")
+                    all_results.append(r)
+                    if r["status"] == "VULN":
+                        vulns.append(r)
+                        progress.update(task, advance=1,
+                            description=f"⚠️  VULN [{r['severity']}] {r['name'][:40]}")
+                    else:
+                        progress.update(task, advance=1,
+                            description=f"✅ {r.get('name', r.get('description',''))[:45]}")
+                    time.sleep(0.08)
+        else:
+            for i, check_def in enumerate(all_check_defs, 1):
+                check = SecurityCheck(check_def)
+                auditor._run_check(check)
+                r = check.to_dict()
+                r["owasp_id"] = check_def.get("_owasp", "")
+                all_results.append(r)
+                if r["status"] == "VULN":
+                    vulns.append(r)
+                    print(f"  ⚠️  [{i}/{total}] VULN [{r['severity']}] {r['name']}")
+                else:
+                    print(f"  ✅ [{i}/{total}] {r.get('name','')[:55]}")
+                time.sleep(0.08)
+
+        # 3. Score
+        score = auditor.calculate_score(all_results)
+        self._print_security_summary(score, vulns)
+
+        # 4. Rapport
+        self._save_output(output_path, "security", audit_plan, all_results, base_url,
+                          score=score, audit_plan=audit_plan)
+
+    # ── Mode Sentinel ─────────────────────────────────────────────────────────
+
+    def _run_sentinel(self, base_url: str, api_key: str, scenario: str,
+                      output_path: str = None, reset_baseline: bool = False):
+        self.section("Mode Sentinelle — Surveillance")
+
+        sentinel = SentinelRunner(base_url)
+
+        if reset_baseline:
+            sentinel.delete_baseline()
+            self.log("🗑  Baseline supprimée — sera recréée à cette exécution.", style="yellow")
+
+        # Infos baseline existante
+        baseline_info_before = sentinel.get_baseline_info()
+        if baseline_info_before:
+            self.log(
+                f"📌 Baseline trouvée : créée le {baseline_info_before['created_at'][:19]}",
+                style="dim"
+            )
+        else:
+            self.log("ℹ️  Aucune baseline — cette exécution servira de référence.", style="cyan")
+
+        # 1. Générer le plan
+        test_plan = self._generate_plan(api_key, base_url, scenario)
+        if not test_plan:
+            return
+
+        # 2. Exécuter avec sentinel (streaming manuel)
+        import requests as req_lib
+        from urllib.parse import urljoin
+
+        steps = test_plan.get("steps", [])
+        session = req_lib.Session()
+        session.headers.update({"User-Agent": "QA-Gemini-Sentinel/1.0"})
+        current_snapshot = BaselineSnapshot(base_url, test_plan.get("scenario_title", ""))
+        all_results = []
+        last_response = None
+        last_json = None
+
+        def _execute_step(step_def):
+            nonlocal last_response, last_json
+            action = step_def.get("action", "")
+            endpoint = step_def.get("endpoint", "/")
+            start_ts = time.time()
+            result = {
+                "step": step_def.get("step", 0),
+                "action": action,
+                "description": step_def.get("description", ""),
+                "status": "SKIP",
+                "message": "",
+                "duration_ms": 0,
+                "response_status": None,
+                "body_size": 0,
+                "json_keys": [],
+            }
+            try:
+                if action in ("GET_REQUEST", "POST_REQUEST", "PUT_REQUEST", "DELETE_REQUEST"):
+                    method = action.replace("_REQUEST", "")
+                    url = urljoin(base_url.rstrip("/") + "/", endpoint.lstrip("/"))
+                    kwargs = {"timeout": 10, "verify": False, "allow_redirects": True}
+                    if step_def.get("data") and action in ("POST_REQUEST", "PUT_REQUEST"):
+                        kwargs["json"] = step_def["data"]
+                    resp = session.request(method, url, **kwargs)
+                    last_response = resp
+                    dur = int((time.time() - start_ts) * 1000)
+                    body_size = len(resp.content)
+                    json_keys = []
+                    try:
+                        bj = resp.json()
+                        json_keys = list(bj.keys()) if isinstance(bj, dict) else []
+                        last_json = bj
+                    except Exception:
+                        last_json = None
+                    current_snapshot.add_step(endpoint, method, resp.status_code,
+                                              dur, body_size, json_keys)
+                    result.update({
+                        "status": "PASS", "response_status": resp.status_code,
+                        "duration_ms": dur, "body_size": body_size, "json_keys": json_keys,
+                        "message": f"{method} {endpoint} → {resp.status_code} ({dur}ms)",
+                    })
+                elif action == "CHECK_STATUS" and last_response:
+                    expected = step_def.get("expected_status", 200)
+                    actual = last_response.status_code
+                    passed = actual == expected
+                    result.update({
+                        "status": "PASS" if passed else "FAIL",
+                        "response_status": actual,
+                        "message": f"HTTP {actual} {'= ✓' if passed else f'≠ {expected} ✗'}",
+                    })
+                elif action == "CHECK_CONTENT" and last_response:
+                    text = step_def.get("text", "")
+                    found = text.lower() in last_response.text.lower()
+                    result.update({
+                        "status": "PASS" if found else "FAIL",
+                        "message": f"'{text}' {'trouvé ✓' if found else 'introuvable ✗'}",
+                    })
+                else:
+                    result["status"] = "PASS"
+                    result["message"] = f"Action '{action}'"
+            except Exception as ex:
+                result["status"] = "ERROR"
+                result["message"] = str(ex)[:100]
+
+            result["duration_ms"] = result.get("duration_ms") or int((time.time() - start_ts) * 1000)
+            return result
+
+        if HAS_RICH:
+            with Progress(
+                SpinnerColumn(), TextColumn("{task.description}"),
+                BarColumn(bar_width=30), TextColumn("{task.completed}/{task.total}"),
+                console=self.console
+            ) as progress:
+                task = progress.add_task("👁  Surveillance...", total=len(steps))
+                for step_def in steps:
+                    r = _execute_step(step_def)
+                    all_results.append(r)
+                    icon = "✅" if r["status"] == "PASS" else "❌"
+                    progress.update(task, advance=1,
+                                    description=f"{icon} {r['description'][:45]}")
+                    time.sleep(0.05)
+        else:
+            for i, step_def in enumerate(steps, 1):
+                r = _execute_step(step_def)
+                all_results.append(r)
+                icon = "✅" if r["status"] == "PASS" else "❌"
+                print(f"  {icon} [{i}] {r['description']} — {r['message']}")
+                time.sleep(0.05)
+
+        # 3. Comparaison baseline
+        baseline = sentinel.load_baseline()
+        regressions = []
+        baseline_info = None
+
+        if baseline:
+            regressions = [r.to_dict() for r in sentinel._compare(baseline, current_snapshot)]
+            baseline_info = {
+                "exists": True,
+                "created_at": baseline.created_at,
+                "plan_title": baseline.plan_title,
+                "steps_count": len(baseline.steps),
+            }
+        else:
+            sentinel.save_baseline(current_snapshot)
+            baseline_info = {
+                "exists": False,
+                "message": "Baseline créée — référence pour les prochains tests.",
+            }
+
+        passed = sum(1 for r in all_results if r.get("status") == "PASS")
+        reg_critical = sum(1 for r in regressions if r.get("severity") == "CRITICAL")
+        reg_warn = sum(1 for r in regressions if r.get("severity") == "WARNING")
+        health = ("CRITICAL" if reg_critical > 0 or
+                  sum(1 for r in all_results if r.get("status") == "FAIL") > 2
+                  else "DEGRADED" if reg_warn > 0 or
+                  sum(1 for r in all_results if r.get("status") == "FAIL") > 0
+                  else "HEALTHY")
+
+        summary = {
+            "total_steps": len(all_results),
+            "passed": passed,
+            "failed": sum(1 for r in all_results if r.get("status") in ("FAIL", "ERROR")),
+            "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+            "regressions_total": len(regressions),
+            "regressions_critical": reg_critical,
+            "regressions_warning": reg_warn,
+            "health_status": health,
+        }
+
+        # 4. Affichage
+        self._print_sentinel_summary(summary, regressions, baseline_info)
+
+        # 5. Rapport
+        self._save_output(output_path, "sentinel", test_plan, all_results, base_url,
+                          regressions=regressions, baseline_info=baseline_info, summary=summary)
+
+    # ── Affichage résultats ────────────────────────────────────────────────────
+
+    def _print_standard_summary(self, results: list):
+        passed = sum(1 for r in results if r.get("status") == "PASS")
+        failed = sum(1 for r in results if r.get("status") == "FAIL")
+        errors = sum(1 for r in results if r.get("status") == "ERROR")
+        total = len(results)
+        rate = (passed / total * 100) if total else 0
+
+        self.print("")
+        if HAS_RICH:
+            color = "green" if failed == 0 and errors == 0 else "red"
+            self.console.rule(f"[{color}]{'✅ SUCCÈS' if failed==0 and errors==0 else '❌ ÉCHECS'} — {passed}/{total} ({rate:.0f}%)[/{color}]")
+            for r in results:
+                icon = {"PASS": "✅", "FAIL": "❌", "ERROR": "⚠️"}.get(r.get("status"), "?")
+                status_style = {"PASS": "green", "FAIL": "red", "ERROR": "yellow"}.get(r.get("status"), "dim")
+                self.console.print(
+                    f"  {icon}  [dim]étape {r.get('step')}[/dim]  [{status_style}]{r.get('message','')}[/{status_style}]"
+                    f"  [dim]{r.get('duration_ms',0)}ms[/dim]"
+                )
+        else:
+            print(f"\n{'SUCCÈS' if failed==0 and errors==0 else 'ÉCHECS'} — {passed}/{total} ({rate:.0f}%)")
+            for r in results:
+                icon = {"PASS": "✅", "FAIL": "❌", "ERROR": "⚠️"}.get(r.get("status"), "?")
+                print(f"  {icon} {r.get('message','')}  ({r.get('duration_ms',0)}ms)")
+
+    def _print_security_summary(self, score: dict, vulns: list):
+        grade = score.get("grade", "?")
+        s = score.get("score", 0)
+        risk = score.get("risk_level", "?")
+        grade_color = {"A": "green", "B": "green", "C": "yellow", "D": "red", "F": "red"}.get(grade, "dim")
+
+        self.print("")
+        if HAS_RICH:
+            self.console.rule("[bold]Résultat Audit Sécurité")
+            self.console.print(
+                f"\n  Score : [{grade_color}]{s}/100  Grade {grade}[/{grade_color}]"
+                f"  — Risque [bold]{risk}[/bold]"
+            )
+            self.console.print(
+                f"  {score.get('passed',0)} checks passés  ·  "
+                f"[red]{len(vulns)} vulnérabilité(s)[/red]  ·  "
+                f"{score.get('errors',0)} erreurs\n"
+            )
+            if vulns:
+                t = Table(show_header=True, header_style="bold red", border_style="dim")
+                t.add_column("Sévérité", width=10)
+                t.add_column("OWASP", width=6)
+                t.add_column("Vulnérabilité", width=40)
+                t.add_column("Endpoint", width=20)
+                for v in vulns:
+                    sev_color = {"CRITICAL": "red", "HIGH": "orange3", "MEDIUM": "yellow"}.get(v.get("severity"), "dim")
+                    t.add_row(
+                        f"[{sev_color}]{v.get('severity')}[/{sev_color}]",
+                        v.get("owasp_id", "?"),
+                        v.get("name", v.get("description", ""))[:40],
+                        v.get("endpoint", "?"),
+                    )
+                self.console.print(t)
+        else:
+            print(f"\nSCORE : {s}/100 — Grade {grade} — Risque {risk}")
+            print(f"  {score.get('passed',0)} passés · {len(vulns)} vulnérabilité(s)")
+            if vulns:
+                print("\n  VULNÉRABILITÉS :")
+                for v in vulns:
+                    print(f"  ⚠️  [{v.get('severity')}] {v.get('name','')} — {v.get('endpoint','')}")
+
+    def _print_sentinel_summary(self, summary: dict, regressions: list, baseline_info: dict):
+        health = summary.get("health_status", "?")
+        health_color = {"HEALTHY": "green", "DEGRADED": "yellow", "CRITICAL": "red"}.get(health, "dim")
+        health_icon = {"HEALTHY": "✅", "DEGRADED": "⚠️", "CRITICAL": "🔴"}.get(health, "?")
+
+        self.print("")
+        if HAS_RICH:
+            self.console.rule("[bold]Résultat Sentinelle")
+            self.console.print(
+                f"\n  Santé : [{health_color}]{health_icon} {health}[/{health_color}]"
+                f"  ·  {summary['passed']}/{summary['total_steps']} étapes OK"
+                f"  ·  {summary['regressions_total']} régression(s)\n"
+            )
+            if baseline_info and not baseline_info.get("exists"):
+                self.console.print("[cyan]  ✅ Baseline créée — référence pour les prochains tests.[/cyan]\n")
+            if regressions:
+                t = Table(show_header=True, header_style="bold yellow", border_style="dim")
+                t.add_column("Sévérité", width=10)
+                t.add_column("Type", width=24)
+                t.add_column("Endpoint", width=22)
+                t.add_column("Détail", width=35)
+                sev_colors = {"CRITICAL": "red", "WARNING": "yellow", "INFO": "blue"}
+                for r in regressions:
+                    c = sev_colors.get(r.get("severity"), "dim")
+                    t.add_row(
+                        f"[{c}]{r.get('severity')}[/{c}]",
+                        r.get("label", r.get("type", "")),
+                        r.get("endpoint", "?"),
+                        r.get("details", "")[:35],
+                    )
+                self.console.print(t)
+            else:
+                self.console.print("[green]  ✅ Aucune régression — comportement identique à la baseline.[/green]")
+        else:
+            print(f"\nSANTÉ : {health_icon} {health}")
+            print(f"  {summary['passed']}/{summary['total_steps']} OK · {summary['regressions_total']} régression(s)")
+            if baseline_info and not baseline_info.get("exists"):
+                print("  ✅ Baseline créée.")
+            for r in regressions:
+                print(f"  ⚠️  [{r.get('severity')}] {r.get('label','')} sur {r.get('endpoint','')}")
+                print(f"      {r.get('baseline','')} → {r.get('current','')}")
+
+    def _display_plan_table(self, test_plan: dict):
+        title = test_plan.get("scenario_title", "Plan de test")
+        steps = test_plan.get("steps", [])
+
+        if HAS_RICH:
+            self.console.print(f"\n[bold green]✅ Plan :[/bold green] {title}  [dim]({len(steps)} étapes)[/dim]\n")
+            t = Table(show_header=True, header_style="bold cyan", border_style="dim")
+            t.add_column("#", width=4)
+            t.add_column("Action", width=18)
+            t.add_column("Description", width=38)
+            t.add_column("Attendu", width=28)
+            for step in steps:
+                t.add_row(
+                    str(step.get("step", "")),
+                    step.get("action", ""),
+                    step.get("description", ""),
+                    step.get("expected", ""),
+                )
+            self.console.print(t)
+        else:
+            print(f"\n✅ Plan : {title} ({len(steps)} étapes)")
+            for step in steps:
+                print(f"  {step.get('step')}. [{step.get('action')}] {step.get('description')}")
+
+    # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _check_connectivity(self, base_url: str):
+        executor = TestExecutor(base_url)
+        self.log(f"Vérification de {base_url}...", style="dim")
+        ok, msg = executor.check_connectivity()
+        if ok:
+            self.log(f"✅ {msg}", style="green")
+        else:
+            self.log(f"⚠️  {msg} (l'application n'est peut-être pas démarrée)", style="yellow")
+
+    def _generate_plan(self, api_key: str, base_url: str, scenario: str):
+        agent = GeminiAgent(api_key)
+        if not agent.is_configured():
+            self.log("❌ Clé API Gemini manquante — définissez GEMINI_API_KEY.", style="red")
+            return None
+        try:
+            if HAS_RICH:
+                with self.console.status("[purple]🧠 Gemini génère le plan...[/purple]"):
+                    return agent.generate_test_plan(scenario, base_url)
+            else:
+                print("🧠 Génération du plan par Gemini...")
+                return agent.generate_test_plan(scenario, base_url)
+        except Exception as e:
+            self.log(f"❌ Erreur Gemini : {e}", style="red")
+            return None
+
+    def _ask_scenario(self, mode: str = "standard") -> str:
+        prompts = {
+            "standard": "📝 Scénario de test (ou 'quit' pour quitter)",
+            "sentinel": "👁  Scénario à surveiller (ou 'quit' pour quitter)",
+        }
+        prompt = prompts.get(mode, "📝 Scénario")
+        if HAS_RICH:
+            self.console.print("\n[dim]Exemples : 'Tester la page d\\'accueil', 'Vérifier l\\'API /api/users'[/dim]")
+            return Prompt.ask(f"\n{prompt}")
+        return input(f"\n{prompt}: ").strip()
+
+    def _save_output(self, output_path: str, mode: str,
+                     test_plan: dict, results: list, base_url: str, **kwargs):
+        """Sauvegarde le rapport si --output est spécifié, sinon dans qa_reports/."""
+        if not output_path:
+            # Sauvegarde automatique dans qa_reports/
+            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            os.makedirs("qa_reports", exist_ok=True)
+            output_path = f"qa_reports/{mode}_{ts}.html"
+
+        try:
+            saved = self.reporter.auto_save(mode, output_path, test_plan, results, base_url, **kwargs)
+            if HAS_RICH:
+                self.console.print(f"\n[dim]📄 Rapport sauvegardé : {saved}[/dim]")
+            else:
+                print(f"\n📄 Rapport : {saved}")
+        except Exception as e:
+            self.log(f"⚠️  Impossible de sauvegarder le rapport : {e}", style="yellow")
