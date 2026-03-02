@@ -1,12 +1,19 @@
 """
 core/reporter.py
-Génère des rapports de tests en JSON, HTML et texte.
+Génère des rapports de tests en JSON, HTML, texte et PDF.
 """
 
 import json
 import os
 from datetime import datetime
 from typing import Optional
+
+# Optional PDF support
+try:
+    from .pdf_reporter import PDFReporter
+    HAS_PDF = True
+except ImportError:
+    HAS_PDF = False
 
 
 HTML_TEMPLATE = """<!DOCTYPE html>
@@ -342,10 +349,51 @@ class Reporter:
                   **kwargs) -> str:
         """
         Méthode unifiée : détecte le format depuis l'extension et sauvegarde.
-        kwargs accepte : ai_analysis, score, regressions, baseline_info, summary, audit_plan
+        Formats supportés: json, html, txt, pdf
+        kwargs accepte : ai_analysis, score, regressions, baseline_info, summary, audit_plan, fixes
         """
-        fmt = "json" if path.endswith(".json") else "txt" if path.endswith(".txt") else "html"
+        fmt = "pdf" if path.endswith(".pdf") else "json" if path.endswith(".json") else "txt" if path.endswith(".txt") else "html"
 
+        if fmt == "pdf":
+            # PDF output
+            if not HAS_PDF:
+                raise ImportError(
+                    "Module 'reportlab' manquant pour générer des PDFs.\n"
+                    "Installez-le avec : pip install reportlab"
+                )
+            
+            reporter = PDFReporter()
+            
+            if mode == "standard":
+                content = reporter.generate_standard_pdf(
+                    base_url, test_plan, results,
+                    ai_analysis=kwargs.get("ai_analysis", "")
+                )
+            elif mode == "security":
+                audit_plan = kwargs.get("audit_plan", test_plan)
+                score = kwargs.get("score", {})
+                fixes = kwargs.get("fixes", None)
+                content = reporter.generate_security_pdf(
+                    base_url, audit_plan, results, score, fixes
+                )
+            elif mode == "sentinel":
+                content = reporter.generate_sentinel_pdf(
+                    base_url, test_plan, results,
+                    kwargs.get("regressions", []),
+                    kwargs.get("summary", {})
+                )
+            else:
+                content = reporter.generate_standard_pdf(base_url, test_plan, results)
+            
+            # Save binary PDF
+            parent = os.path.dirname(path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(content)
+            return path
+
+        # Standard text/json/html processing
         if mode == "standard":
             if fmt == "json":
                 content = self.generate_json(test_plan, results, base_url, kwargs.get("ai_analysis"))

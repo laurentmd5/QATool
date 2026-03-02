@@ -18,6 +18,8 @@ from core.test_executor import TestExecutor
 from core.security_auditor import SecurityAuditor, SecurityCheck
 from core.sentinel import SentinelRunner, BaselineSnapshot
 from core.reporter import Reporter
+from core.notifier import Notifier
+from core.fix_advisor import FixAdvisor
 
 # Rich optionnel
 try:
@@ -44,6 +46,41 @@ class CLIv2:
     def __init__(self):
         self.console = Console() if HAS_RICH else None
         self.reporter = Reporter()
+        self.notifier = None
+        self.fix_advisor = None
+        self._load_config()
+
+    def _load_config(self):
+        """Charge la config depuis qa_gemini.yml pour notifier et fix_advisor."""
+        try:
+            import yaml
+            with open("qa_gemini.yml", "r", encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+        except Exception:
+            # Fallback simple YAML parsing
+            cfg = self._parse_yaml_simple()
+
+        # Charger config notifier
+        notif_cfg = cfg.get("notifications", {})
+        if notif_cfg:
+            self.notifier = Notifier(notif_cfg)
+
+        # Charger config fix advisor
+        fix_cfg = cfg.get("fix_advisor", {})
+        if fix_cfg.get("enabled"):
+            self.fix_advisor = FixAdvisor()
+
+    def _parse_yaml_simple(self) -> dict:
+        """Parser YAML simple (fallback)."""
+        try:
+            with open("qa_gemini.yml", "r", encoding="utf-8") as f:
+                content = f.read()
+                # Simple parsing pour les cas basiques
+                if "notifications:" in content:
+                    return {"notifications": {}}
+                return {}
+        except Exception:
+            return {}
 
     # ── Affichage ──────────────────────────────────────────────────────────────
 
@@ -281,9 +318,35 @@ class CLIv2:
         score = auditor.calculate_score(all_results)
         self._print_security_summary(score, vulns)
 
-        # 4. Rapport
+        # 4. Générer des fixes (optionnel, si disponible)
+        fixes = []
+        if self.fix_advisor and vulns:
+            self.log("🔧 Génération des recommendations de fix par Gemini...", style="dim")
+            try:
+                fixes = self.fix_advisor.generate_fixes_batch(
+                    vulns,
+                    app_framework="flask",
+                    app_description=app_desc or ""
+                )
+                if fixes:
+                    self.log(f"✅ {len(fixes)} correction(s) générée(s)", style="green")
+            except Exception as e:
+                self.log(f"⚠️  Erreur Fix Advisor: {e}", style="yellow")
+
+        # 5. Envoyer notifications (optionnel)
+        if self.notifier and vulns:
+            critical = [v for v in vulns if v.get("severity") == "CRITICAL"]
+            high = [v for v in vulns if v.get("severity") == "HIGH"]
+            
+            if critical or high:
+                self.log("📤 Envoi des notifications...", style="dim")
+                notify_result = self.notifier.notify_security_vulns(base_url, score, vulns)
+                if notify_result.get("sent_to"):
+                    self.log(f"✅ Notifications envoyées à: {', '.join(notify_result['sent_to'])}", style="green")
+
+        # 6. Rapport
         self._save_output(output_path, "security", audit_plan, all_results, base_url,
-                          score=score, audit_plan=audit_plan)
+                          score=score, audit_plan=audit_plan, fixes=fixes)
 
     # ── Mode Sentinel ─────────────────────────────────────────────────────────
 
@@ -456,7 +519,16 @@ class CLIv2:
         # 4. Affichage
         self._print_sentinel_summary(summary, regressions, baseline_info)
 
-        # 5. Rapport
+        # 5. Envoyer notifications si régressions critiques (optionnel)
+        if self.notifier and regressions:
+            critical = [r for r in regressions if r.get("severity") == "CRITICAL"]
+            if critical:
+                self.log("📤 Envoi des alertes de régression...", style="dim")
+                notify_result = self.notifier.notify_sentinel_critical(base_url, regressions, summary)
+                if notify_result.get("sent_to"):
+                    self.log(f"✅ Alertes envoyées à: {', '.join(notify_result['sent_to'])}", style="green")
+
+        # 6. Rapport
         self._save_output(output_path, "sentinel", test_plan, all_results, base_url,
                           regressions=regressions, baseline_info=baseline_info, summary=summary)
 

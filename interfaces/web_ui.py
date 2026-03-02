@@ -18,6 +18,8 @@ from core.gemini_agent import GeminiAgent
 from core.test_executor import TestExecutor
 from core.sentinel import SentinelRunner
 from core.security_auditor import SecurityAuditor
+from core.notifier import Notifier
+from core.fix_advisor import FixAdvisor
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 
@@ -139,6 +141,29 @@ def run_security():
                 time.sleep(0.08)
 
             score = auditor.calculate_score(all_results)
+            vulns = [r for r in all_results if r.get("status") == "VULN"]
+
+            # Générer les fixes (optionnel)
+            fixes = []
+            if vulns:
+                try:
+                    fix_advisor = FixAdvisor(api_key)
+                    if fix_advisor.is_configured():
+                        fixes = fix_advisor.generate_fixes_batch(vulns, "flask", app_desc, max_fixes=5)
+                        yield sse_event({"type": "fixes", "fixes": fixes[:3]})
+                except Exception:
+                    pass  # Fixes optionnels
+
+            # Envoyer notifications (optionnel)
+            if vulns:
+                try:
+                    notifier = Notifier()  # Charger depuis qa_gemini.yml
+                    if notifier._slack or notifier._discord or notifier._email:
+                        notifier.notify_security_vulns(base_url, score, vulns)
+                        yield sse_event({"type": "notification_sent", "channels": ["slack", "discord"]})
+                except Exception:
+                    pass  # Notifications optionnels
+
             yield sse_event({"type": "done", "score": score})
 
         except Exception as e:
@@ -295,6 +320,24 @@ def run_sentinel():
                 health = "CRITICAL"
             elif reg_warn > 0 or sum(1 for r in all_results if r.get("status") == "FAIL") > 0:
                 health = "DEGRADED"
+
+            # Envoyer notifications si régressions critiques (optionnel)
+            if reg_critical > 0:
+                try:
+                    notifier = Notifier()  # Charger depuis qa_gemini.yml
+                    if notifier._slack or notifier._discord or notifier._email:
+                        summary = {
+                            "health_status": health,
+                            "total_steps": len(all_results),
+                            "passed": passed,
+                            "failed": sum(1 for r in all_results if r.get("status") in ("FAIL", "ERROR")),
+                            "regressions_total": len(reg_list),
+                            "regressions_critical": reg_critical,
+                            "regressions_warning": reg_warn,
+                        }
+                        notifier.notify_sentinel_critical(base_url, reg_list, summary)
+                except Exception:
+                    pass  # Notifications optionnels
 
             yield sse_event({
                 "type": "done",

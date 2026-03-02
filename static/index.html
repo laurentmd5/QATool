@@ -84,9 +84,29 @@
         A01 Access Control · A02 Crypto · A03 Injection<br>
         A05 Misconfiguration · A07 Auth Failures
       </div>
+      
+      <!-- Export Format Selection -->
+      <div class="input-wrap" style="margin-bottom:8px">
+        <label>Format de rapport</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px">
+            <input type="radio" name="secFormat" value="html" checked> HTML
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px">
+            <input type="radio" name="secFormat" value="pdf"> PDF 📄
+          </label>
+        </div>
+      </div>
+      
       <button class="exec-btn security" id="runSecurityBtn" onclick="runSecurity()">
         🔍 LANCER L'AUDIT
       </button>
+      
+      <!-- Fixes Panel -->
+      <div id="fixesPanel" style="display:none;margin-top:10px;padding:8px;background:rgba(245,157,11,0.1);border-radius:6px;border-left:3px solid #f59e0b">
+        <div style="font-size:10px;color:#f59e0b;margin-bottom:6px">🔧 RECOMMENDATIONS DE FIX</div>
+        <div id="fixesContent" style="font-size:10px;color:var(--text-dim)"></div>
+      </div>
     </div>
 
     <!-- MODE: SENTINEL -->
@@ -124,6 +144,9 @@
       </div>
       <div class="result-tab" onclick="switchResultTab('vulns')" id="rtab-vulns" style="display:none">
         Vulnérabilités <span class="tab-badge vuln" id="badge-vulns">–</span>
+      </div>
+      <div class="result-tab" onclick="switchResultTab('fixes')" id="rtab-fixes" style="display:none">
+        Fixes <span class="tab-badge fix" id="badge-fixes">–</span>
       </div>
       <div class="result-tab" onclick="switchResultTab('logs')" id="rtab-logs">Logs</div>
     </div>
@@ -202,6 +225,16 @@
             </thead>
             <tbody id="vulnsBody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- FIXES -->
+      <div class="tab-panel" id="panel-fixes">
+        <div id="fixesTabContent">
+          <div class="empty-state">
+            <div class="empty-icon">🔧</div>
+            <div class="empty-text">Aucune recommendation de fix</div>
+          </div>
         </div>
       </div>
 

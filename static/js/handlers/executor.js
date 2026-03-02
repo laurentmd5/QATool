@@ -162,6 +162,37 @@ function addVulnRow(r, idx) {
   document.getElementById('badge-vulns').textContent = count;
 }
 
+function addFixRow(fix) {
+  const container = document.getElementById('fixesTabContent');
+  if (container.querySelector('.empty-state')) {
+    container.innerHTML = '';
+  }
+  
+  const fixEl = document.createElement('div');
+  fixEl.className = 'fix-card';
+  fixEl.style.cssText = `margin:12px 0;padding:12px;background:rgba(245,157,11,0.05);border-left:3px solid #f59e0b;border-radius:6px;font-size:11px;line-height:1.5`;
+  
+  const severity = fix.severity || 'MEDIUM';
+  const sevColor = severity === 'CRITICAL' ? '#ef4444' : severity === 'HIGH' ? '#f97316' : '#f59e0b';
+  
+  fixEl.innerHTML = `
+    <div style="display:flex;justify-content:space-between;margin-bottom:8px">
+      <div style="font-weight:600;color:${sevColor}">[${severity}] ${escHtml(fix.vulnerability_type || 'Fix')}</div>
+      <div style="color:var(--text-muted);font-family:var(--mono)">${escHtml(fix.endpoint || '?')}</div>
+    </div>
+    <div style="color:var(--text-dim);margin-bottom:6px">
+      <strong>Cause:</strong> ${escHtml(fix.root_cause || '?')}<br>
+      <strong>Solution:</strong> ${escHtml((fix.explanation || '').substring(0, 150))}...
+    </div>
+    <div style="background:rgba(0,0,0,0.3);padding:8px;border-radius:4px;font-family:var(--mono);font-size:9px;max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:var(--text-code)">
+${escHtml((fix.fixed_code || '').substring(0, 400))}
+    </div>
+  `;
+  
+  container.appendChild(fixEl);
+  document.getElementById('badge-fixes').textContent = (container.querySelectorAll('.fix-card').length);
+}
+
 function renderSecurityStats(score) {
   const circumference = 2 * Math.PI * 26;
   const offset = circumference - (score.score / 100) * circumference;
@@ -208,6 +239,7 @@ export async function runSecurity() {
   disableButtons(true);
   setStatus('running', 'AUDIT');
   document.getElementById('rtab-vulns').style.display = 'flex';
+  document.getElementById('rtab-fixes').style.display = 'flex';
 
   const scanEl = document.createElement('div');
   scanEl.className = 'scan-line';
@@ -224,7 +256,7 @@ export async function runSecurity() {
   setState({ eventSource: es });
 
   let checkIdx = 0, totalChecks = 0;
-  let allResults = [], allVulns = [];
+  let allResults = [], allVulns = [], allFixes = [];
 
   es.onmessage = function(e) {
     const data = JSON.parse(e.data);
@@ -254,6 +286,17 @@ export async function runSecurity() {
       } else {
         log(`[${checkIdx}/${totalChecks}] ${data.result.name}: ${data.result.message}`,
           data.result.status === 'PASS' ? 'success' : 'warn');
+      }
+    } else if (data.type === 'fixes') {
+      // Afficher les recommendations de fix
+      if (data.fixes && data.fixes.length > 0) {
+        log(`✅ ${data.fixes.length} recommendation(s) de fix générée(s)`, 'success');
+        data.fixes.forEach(fix => addFixRow(fix));
+      }
+    } else if (data.type === 'notification_sent') {
+      // Notifier que les alertes sont envoyées
+      if (data.channels && data.channels.length > 0) {
+        log(`📤 Alertes envoyées à: ${data.channels.join(', ')}`, 'success');
       }
     } else if (data.type === 'done') {
       renderSecurityStats(data.score);

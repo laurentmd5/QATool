@@ -49,3 +49,47 @@ ci:
   fail_on_critical_regression: true
   # Exporter les rapports dans ce dossier
   report_dir: "qa_reports"
+
+# ── Notifications Webhooks ─────────────────────────────────────────────
+
+notifications:
+  # Slack webhook notifications (optionnel)
+  slack:
+    webhook_url: ""  # https://hooks.slack.com/services/YOUR/WEBHOOK/URL
+    enabled: true    # Alerter sur les vulnérabilités CRITICAL/HIGH et régressions CRITICAL
+  
+  # Discord webhook notifications (optionnel)
+  discord:
+    webhook_url: ""  # https://discord.com/api/webhooks/YOUR/WEBHOOK
+    enabled: true    # Alerter sur les vulnérabilités CRITICAL/HIGH et régressions CRITICAL
+  
+  # Email SMTP notifications (optionnel)
+  email:
+    enabled: false
+    smtp_server: "smtp.gmail.com"
+    smtp_port: 465
+    from_addr: "alerts@example.com"
+    from_password: ""  # Préférez SMTP_PASSWORD env var
+    to_addrs:
+      - "admin@example.com"
+      - "cto@example.com"
+
+# ── Rapports PDF ───────────────────────────────────────────────────────
+
+reports:
+  # Activer les rapports PDF en addition HTML/JSON/TXT
+  pdf_enabled: true
+  # Dossier de sauvegarde des rapports
+  output_dir: "qa_reports"
+  # Auto-save après chaque audit
+  auto_save: true
+  # Formats à générer (csv: "html,json,pdf" ou "all")
+  formats: "html,json"
+
+# ── Fix Advisor (Gemini code remediation) ──────────────────────────────
+
+fix_advisor:
+  enabled: true
+  max_fixes: 10  # Nombre max de fixes à générer par audit
+  framework: "flask"  # flask | django | fastapi
+  auto_include_in_report: true
