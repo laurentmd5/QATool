@@ -233,6 +233,8 @@ export async function runSecurity() {
   const url = query('#baseUrl').value.trim();
   const key = query('#apiKey').value.trim();
   const desc = query('#secAppDesc').value.trim();
+  const mode = document.querySelector('input[name="secMode"]:checked').value;
+  
   if (!url) return alert('URL requise');
 
   clearResults();
@@ -241,18 +243,25 @@ export async function runSecurity() {
   document.getElementById('rtab-vulns').style.display = 'flex';
   document.getElementById('rtab-fixes').style.display = 'flex';
 
+  // Afficher la progress section
+  document.getElementById('progressSection').style.display = 'block';
+  document.getElementById('emptyState').style.display = 'none';
+
   const scanEl = document.createElement('div');
   scanEl.className = 'scan-line';
   document.body.appendChild(scanEl);
   setTimeout(() => scanEl.remove(), 3500);
 
-  log('Démarrage audit de sécurité OWASP', 'ai');
+  const modeLabel = mode === 'v2' ? 'OWASP V2 (Tests Réels)' : 'OWASP V1 (Gemini)';
+  log(`Démarrage audit de sécurité ${modeLabel}`, 'ai');
   log(`Cible: ${url}`, 'info');
 
   const state = getState();
   if (state.eventSource) state.eventSource.close();
 
-  const es = new EventSource(`/run/security?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&desc=${encodeURIComponent(desc)}`);
+  // Choisir la route selon le mode
+  const route = mode === 'v2' ? '/run/security-v2' : '/run/security';
+  const es = new EventSource(`${route}?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&desc=${encodeURIComponent(desc)}`);
   setState({ eventSource: es });
 
   let checkIdx = 0, totalChecks = 0;
@@ -308,11 +317,29 @@ export async function runSecurity() {
       disableButtons(false);
       es.close();
     } else if (data.type === 'error') {
-      log('Erreur: ' + data.message, 'error');
-      setStatus('idle', 'IDLE');
+      const errorMsg = data.message || 'Erreur inconnue';
+      log('❌ ERREUR: ' + errorMsg, 'error');
+      
+      // Améliorer le message affiché selon le type d'erreur
+      let userMessage = 'ERREUR';
+      if (errorMsg.includes('API') || errorMsg.includes('Gemini')) {
+        userMessage = 'ERR: API KEY';
+      } else if (errorMsg.includes('Connection') || errorMsg.includes('timeout')) {
+        userMessage = 'ERR: CONNEXION';
+      }
+      
+      setStatus('done-fail', userMessage);
       disableButtons(false);
       es.close();
     }
+  };
+
+  es.onerror = function() {
+    setStatus('idle', 'IDLE');
+    disableButtons(false);
+    if (es.readyState === EventSource.CLOSED) return;
+    log('Connexion SSE perdue', 'error');
+    es.close();
   };
 }
 

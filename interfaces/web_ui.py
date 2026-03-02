@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.gemini_agent import GeminiAgent
 from core.test_executor import TestExecutor
 from core.sentinel import SentinelRunner
-from core.security_auditor import SecurityAuditor
+from core.security_auditor import SecurityAuditor, SecurityAuditorV2
 from core.notifier import Notifier
 from core.fix_advisor import FixAdvisor
 
@@ -106,6 +106,14 @@ def run_security():
     app_desc = request.args.get("desc", "").strip()
 
     def generate():
+        # Vérifier que la clé API est fournie
+        if not api_key:
+            yield sse_event({
+                "type": "error",
+                "message": "Clé API Gemini manquante. Configures-la dans le formulaire ou définis GEMINI_API_KEY."
+            })
+            return
+
         try:
             auditor = SecurityAuditor(base_url, api_key)
 
@@ -165,6 +173,82 @@ def run_security():
                     pass  # Notifications optionnels
 
             yield sse_event({"type": "done", "score": score})
+
+        except Exception as e:
+            yield sse_event({"type": "error", "message": str(e)})
+
+    return Response(generate(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ─── RUN SECURITY V2 (VRAIS TESTS OWASP) ──────────────────────────────────────
+@app.route("/run/security-v2")
+def run_security_v2():
+    base_url = request.args.get("url", "").strip()
+
+    def generate():
+        try:
+            auditor = SecurityAuditorV2(base_url)
+            
+            # Compter les tests disponibles
+            from core.security_auditor import REAL_SECURITY_TESTS
+            all_tests = []
+            for category, tests in REAL_SECURITY_TESTS.items():
+                for test_def in tests:
+                    test_def["_cat"] = category
+                    all_tests.append(test_def)
+
+            yield sse_event({
+                "type": "plan",
+                "title": "OWASP V2 — Tests Réels",
+                "total": len(all_tests),
+            })
+
+            # Exécuter les tests réels
+            all_results = auditor.run_real_security_tests()
+            all_results_dict = []
+            
+            for i, result in enumerate(all_results):
+                # Convertir au format compatible avec l'UI
+                result_dict = {
+                    "check_id": result.get("category", ""),
+                    "owasp_id": result.get("category", "").replace("_", "").upper()[:3],
+                    "name": result.get("name", ""),
+                    "description": result.get("name", ""),
+                    "status": result.get("status", "PASS"),
+                    "severity": result.get("severity", "MEDIUM"),
+                    "message": result.get("message", ""),
+                    "duration_ms": result.get("duration_ms", 0),
+                    "vuln_details": result.get("message", ""),
+                }
+                all_results_dict.append(result_dict)
+                
+                yield sse_event({"type": "check", "result": result_dict})
+                time.sleep(0.08)
+
+            # Calculer le score
+            score = auditor.calculate_risk_score(all_results)
+            # Adapter au format API existant
+            adapted_score = {
+                "score": score.get("score", 100),
+                "grade": score.get("grade", "A"),
+                "risk_level": score.get("risk_level", "MINIMAL"),
+                "total_checks": len(all_results),
+                "vulnerabilities": score.get("total_vulns", 0),
+                "passed": len([r for r in all_results if r.get("status") == "PASS"]),
+                "errors": 0,
+                "by_severity": {
+                    "CRITICAL": score.get("critical", 0),
+                    "HIGH": score.get("high", 0),
+                    "MEDIUM": score.get("medium", 0),
+                }
+            }
+            
+            vulns = [r for r in all_results_dict if r.get("status") == "VULN"]
+
+            # Note: Fixes optionnels (pas implémentés pour V2 pour le moment)
+
+            yield sse_event({"type": "done", "score": adapted_score})
 
         except Exception as e:
             yield sse_event({"type": "error", "message": str(e)})

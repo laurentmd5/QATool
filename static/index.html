@@ -74,12 +74,27 @@
     <!-- MODE: SECURITY -->
     <div class="sidebar-section mode-content" id="mode-security">
       <div class="sidebar-label" style="margin-top:4px">Audit OWASP</div>
+      
+      <!-- Mode Selection: V1 vs V2 -->
+      <div class="input-wrap" style="margin-bottom:8px">
+        <label>Mode d'audit</label>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;padding:6px;border:1px solid var(--border);border-radius:4px;background:rgba(59,130,246,0.05)" title="Gemini génère dynamiquement des tests">
+            <input type="radio" name="secMode" value="v1" checked id="modeV1"> V1: Gemini
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px;padding:6px;border:1px solid var(--border);border-radius:4px;background:rgba(34,197,94,0.05)" title="Tests OWASP réels et reproductibles">
+            <input type="radio" name="secMode" value="v2" id="modeV2"> V2: Réels Tests
+          </label>
+        </div>
+      </div>
+
       <div class="input-wrap">
         <label>Description de l'application (optionnel)</label>
         <textarea class="scenario-area" id="secAppDesc" style="min-height:70px"
-          placeholder="Ex: API REST Flask avec authentification JWT et base SQLite. Endpoints: /api/users, /api/auth/login..."></textarea>
+          placeholder="Ex: API REST Flask avec authentification JWT et base SQLite. Endpoints: /api/users, /api/auth/login..."
+          id="secAppDesc"></textarea>
       </div>
-      <div style="padding: 8px 0; font-size:10px; color: var(--text-muted); font-family: var(--mono);">
+      <div id="modeInfo" style="padding: 8px 0; font-size:10px; color: var(--text-muted); font-family: var(--mono);">
         Gemini génère des tests ciblés pour :<br>
         A01 Access Control · A02 Crypto · A03 Injection<br>
         A05 Misconfiguration · A07 Auth Failures
