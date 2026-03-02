@@ -1,0 +1,58 @@
+/* ─── BASE / RESET ──────────────────────────────────────────────────────── */
+* { 
+  box-sizing: border-box; 
+  margin: 0; 
+  padding: 0; 
+}
+
+html, body {
+  height: 100%; 
+  background: var(--bg);
+  color: var(--text); 
+  font-family: var(--sans);
+  overflow: hidden;
+  width: 100%;
+}
+
+/* Scanline overlay */
+body::before {
+  content: '';
+  position: fixed; 
+  inset: 0; 
+  pointer-events: none; 
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg, transparent, transparent 2px,
+    rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px
+  );
+}
+
+/* Grid background */
+body::after {
+  content: '';
+  position: fixed; 
+  inset: 0; 
+  pointer-events: none; 
+  z-index: 0;
+  background-image:
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 40px 40px;
+  opacity: 0.3;
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar { 
+  width: 4px; 
+  height: 4px; 
+}
+::-webkit-scrollbar-track { 
+  background: var(--bg1); 
+}
+::-webkit-scrollbar-thumb { 
+  background: var(--border2); 
+  border-radius: 2px; 
+}
+::-webkit-scrollbar-thumb:hover { 
+  background: var(--teal); 
+}

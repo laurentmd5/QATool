@@ -1,0 +1,28 @@
+/* ─── THEME VARIABLES ─────────────────────────────────────────────────────── */
+:root {
+  --bg: #070a0f;
+  --bg1: #0c1018;
+  --bg2: #111520;
+  --bg3: #161c28;
+  --border: #1e2a3a;
+  --border2: #253347;
+  
+  --teal: #00d4aa;
+  --teal-dim: #00d4aa33;
+  --teal-glow: #00d4aa15;
+  --amber: #ff9f43;
+  --amber-dim: #ff9f4333;
+  --red: #ff4757;
+  --red-dim: #ff475722;
+  --green: #00e676;
+  --green-dim: #00e67620;
+  --blue: #4fc3f7;
+  --purple: #9c6ffa;
+  
+  --text: #c8d6e5;
+  --text-dim: #5a7a9a;
+  --text-muted: #344a62;
+  
+  --mono: 'JetBrains Mono', monospace;
+  --sans: 'DM Sans', sans-serif;
+}

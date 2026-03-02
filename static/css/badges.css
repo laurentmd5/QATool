@@ -1,0 +1,151 @@
+/* ─── BADGES & TAGS ─────────────────────────────────────────────────────── */
+.badge {
+  display: inline-flex; 
+  align-items: center; 
+  gap: 4px;
+  padding: 3px 8px; 
+  border-radius: 4px;
+  font-family: var(--mono); 
+  font-size: 10px; 
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge.PASS { 
+  background: var(--green-dim); 
+  color: var(--green); 
+}
+
+.badge.FAIL { 
+  background: var(--red-dim); 
+  color: var(--red); 
+}
+
+.badge.VULN { 
+  background: var(--red-dim); 
+  color: var(--red); 
+  border: 1px solid var(--red); 
+}
+
+.badge.ERROR { 
+  background: var(--amber-dim); 
+  color: var(--amber); 
+}
+
+.badge.SKIP { 
+  background: var(--bg3); 
+  color: var(--text-muted); 
+}
+
+.badge.PASS::before { 
+  content: '✓'; 
+}
+
+.badge.FAIL::before { 
+  content: '✗'; 
+}
+
+.badge.VULN::before { 
+  content: '⚠'; 
+}
+
+.badge.ERROR::before { 
+  content: '!'; 
+}
+
+.sev-badge {
+  display: inline-flex; 
+  align-items: center;
+  padding: 2px 6px; 
+  border-radius: 3px;
+  font-family: var(--mono); 
+  font-size: 9px; 
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
+.sev-badge.CRITICAL { 
+  background: #ff475722; 
+  color: var(--red); 
+  border: 1px solid #ff475744; 
+}
+
+.sev-badge.HIGH { 
+  background: #ff9f4322; 
+  color: var(--amber); 
+  border: 1px solid #ff9f4344; 
+}
+
+.sev-badge.MEDIUM { 
+  background: #4fc3f722; 
+  color: var(--blue); 
+  border: 1px solid #4fc3f744; 
+}
+
+.sev-badge.LOW { 
+  background: var(--bg3); 
+  color: var(--text-dim); 
+  border: 1px solid var(--border); 
+}
+
+.sev-badge.INFO { 
+  background: var(--bg3); 
+  color: var(--text-muted); 
+  border: 1px solid var(--border); 
+}
+
+.sev-badge.WARNING { 
+  background: var(--amber-dim); 
+  color: var(--amber); 
+  border: 1px solid #ff9f4344; 
+}
+
+.action-tag {
+  font-family: var(--mono); 
+  font-size: 10px; 
+  color: var(--teal);
+  background: var(--teal-glow); 
+  padding: 2px 6px; 
+  border-radius: 3px;
+}
+
+.ms-tag {
+  font-family: var(--mono); 
+  font-size: 10px; 
+  color: var(--text-muted);
+}
+
+.endpoint-cell {
+  font-family: var(--mono); 
+  font-size: 11px; 
+  color: var(--blue);
+}
+
+.health-badge {
+  display: inline-flex; 
+  align-items: center; 
+  gap: 6px;
+  padding: 6px 12px; 
+  border-radius: 6px;
+  font-family: var(--mono); 
+  font-size: 12px; 
+  font-weight: 600;
+}
+
+.health-badge.HEALTHY { 
+  background: var(--green-dim); 
+  color: var(--green); 
+  border: 1px solid var(--green); 
+}
+
+.health-badge.DEGRADED { 
+  background: var(--amber-dim); 
+  color: var(--amber); 
+  border: 1px solid var(--amber); 
+}
+
+.health-badge.CRITICAL { 
+  background: var(--red-dim); 
+  color: var(--red); 
+  border: 1px solid var(--red); 
+}

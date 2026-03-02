@@ -1,0 +1,30 @@
+/* ═══════════════════════════════════════════════════════════════════════════ */
+/* QA GEMINI — MISSION CONTROL                                                 */
+/* Main CSS Bundle — Import all stylesheets                                    */
+/* ═══════════════════════════════════════════════════════════════════════════ */
+
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=DM+Sans:wght@300;400;500;600&display=swap');
+
+@import 'variables.css';
+@import 'base.css';
+@import 'layout.css';
+@import 'topbar.css';
+@import 'sidebar.css';
+@import 'forms.css';
+@import 'main-panel.css';
+@import 'stats.css';
+@import 'tables.css';
+@import 'badges.css';
+@import 'regressions.css';
+@import 'logs.css';
+
+/* Utility classes */
+.sep { 
+  height: 1px; 
+  background: var(--border); 
+  margin: 2px 0; 
+}
+
+.glow-teal { 
+  text-shadow: 0 0 20px var(--teal); 
+}

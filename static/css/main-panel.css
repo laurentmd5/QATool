@@ -1,0 +1,129 @@
+/* ─── MAIN PANEL ────────────────────────────────────────────────────────── */
+.main-panel {
+  display: flex; 
+  flex-direction: column;
+  overflow: hidden; 
+  background: var(--bg);
+  flex: 1;
+  min-width: 0;
+}
+
+/* Result Tabs */
+.result-tabs {
+  display: flex; 
+  align-items: center; 
+  gap: 0;
+  background: var(--bg1);
+  border-bottom: 1px solid var(--border);
+  padding: 0 16px;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.result-tab {
+  padding: 14px 16px; 
+  cursor: pointer;
+  font-family: var(--mono); 
+  font-size: 11px; 
+  font-weight: 500;
+  color: var(--text-muted); 
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  transition: all 0.2s; 
+  user-select: none;
+}
+
+.result-tab:hover { 
+  color: var(--text); 
+}
+
+.result-tab.active { 
+  color: var(--teal); 
+  border-bottom-color: var(--teal); 
+}
+
+.tab-badge {
+  display: inline-flex; 
+  align-items: center; 
+  justify-content: center;
+  min-width: 16px; 
+  height: 16px; 
+  padding: 0 4px;
+  border-radius: 8px; 
+  margin-left: 6px;
+  font-size: 9px; 
+  font-weight: 700;
+}
+
+.tab-badge.vuln { 
+  background: var(--red-dim); 
+  color: var(--red); 
+}
+
+.tab-badge.reg { 
+  background: var(--amber-dim); 
+  color: var(--amber); 
+}
+
+.tab-badge.ok { 
+  background: var(--green-dim); 
+  color: var(--green); 
+}
+
+/* Tab Panels */
+.tab-panels {
+  flex: 1; 
+  overflow: hidden; 
+  display: flex;
+  width: 100%;
+}
+
+.tab-panel {
+  display: none; 
+  width: 100%;
+  height: 100%; 
+  overflow-y: auto; 
+  overflow-x: hidden;
+  padding: 16px;
+  flex-shrink: 0;
+}
+
+.tab-panel.active {
+  display: flex; 
+  flex-direction: column; 
+  gap: 12px;
+}
+
+/* Empty State */
+.empty-state {
+  flex: 1; 
+  display: flex; 
+  flex-direction: column;
+  align-items: center; 
+  justify-content: center;
+  gap: 12px; 
+  color: var(--text-muted);
+}
+
+.empty-icon {
+  font-size: 40px; 
+  opacity: 0.3;
+  animation: float 4s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%,100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+.empty-text { 
+  font-family: var(--mono); 
+  font-size: 12px; 
+  text-align: center; 
+}
+
+.empty-sub { 
+  font-size: 11px; 
+  color: var(--text-muted); 
+  opacity: 0.6; 
+}

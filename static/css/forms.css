@@ -1,0 +1,53 @@
+/* ─── FORM ELEMENTS ─────────────────────────────────────────────────────── */
+.exec-btn {
+  width: 100%; 
+  padding: 11px;
+  margin: 12px 0 0;
+  border-radius: 8px; 
+  border: none; 
+  cursor: pointer;
+  font-family: var(--mono); 
+  font-size: 12px; 
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  position: relative; 
+  overflow: hidden;
+  transition: all 0.2s;
+}
+
+.exec-btn.standard {
+  background: linear-gradient(135deg, #0d7490, #0891b2);
+  color: white;
+}
+
+.exec-btn.security {
+  background: linear-gradient(135deg, #92400e, #b45309);
+  color: white;
+}
+
+.exec-btn.sentinel {
+  background: linear-gradient(135deg, #4c1d95, #6d28d9);
+  color: white;
+}
+
+.exec-btn:hover { 
+  opacity: 0.85; 
+  transform: translateY(-1px); 
+}
+
+.exec-btn:active { 
+  transform: translateY(0); 
+}
+
+.exec-btn:disabled { 
+  opacity: 0.4; 
+  cursor: not-allowed; 
+  transform: none; 
+}
+
+.exec-btn::after {
+  content: '';
+  position: absolute; 
+  inset: 0;
+  background: linear-gradient(transparent, rgba(255,255,255,0.05));
+}

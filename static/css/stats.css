@@ -1,0 +1,221 @@
+/* ─── STATS ROW ─────────────────────────────────────────────────────────── */
+.stats-row {
+  display: grid; 
+  gap: 10px;
+}
+
+.stats-row.standard-stats { 
+  grid-template-columns: repeat(5, 1fr); 
+}
+
+.stats-row.security-stats { 
+  grid-template-columns: auto repeat(4, 1fr); 
+}
+
+.stats-row.sentinel-stats { 
+  grid-template-columns: auto repeat(4, 1fr); 
+}
+
+.stat-card {
+  background: var(--bg1); 
+  border: 1px solid var(--border);
+  border-radius: 8px; 
+  padding: 12px 14px;
+  display: flex; 
+  flex-direction: column; 
+  gap: 2px;
+}
+
+.stat-card.accent-teal { 
+  border-color: var(--teal); 
+  background: var(--teal-glow); 
+}
+
+.stat-card.accent-red { 
+  border-color: var(--red); 
+  background: var(--red-dim); 
+}
+
+.stat-card.accent-green { 
+  border-color: var(--green); 
+  background: var(--green-dim); 
+}
+
+.stat-card.accent-amber { 
+  border-color: var(--amber); 
+  background: var(--amber-dim); 
+}
+
+.stat-card.accent-purple { 
+  border-color: var(--purple); 
+  background: #9c6ffa10; 
+}
+
+.stat-value {
+  font-family: var(--mono); 
+  font-size: 22px; 
+  font-weight: 700;
+}
+
+.stat-card.accent-teal .stat-value { 
+  color: var(--teal); 
+}
+
+.stat-card.accent-green .stat-value { 
+  color: var(--green); 
+}
+
+.stat-card.accent-red .stat-value { 
+  color: var(--red); 
+}
+
+.stat-card.accent-amber .stat-value { 
+  color: var(--amber); 
+}
+
+.stat-card.accent-purple .stat-value { 
+  color: var(--purple); 
+}
+
+.stat-label { 
+  font-size: 10px; 
+  color: var(--text-muted); 
+  font-family: var(--mono); 
+}
+
+/* Security Score Card */
+.score-card {
+  background: var(--bg1); 
+  border: 1px solid var(--border);
+  border-radius: 8px; 
+  padding: 12px 18px;
+  display: flex; 
+  align-items: center; 
+  gap: 16px;
+}
+
+.score-ring-wrap { 
+  position: relative; 
+  width: 64px; 
+  height: 64px; 
+  flex-shrink: 0; 
+}
+
+.score-ring-wrap svg { 
+  transform: rotate(-90deg); 
+}
+
+.score-ring-bg { 
+  fill: none; 
+  stroke: var(--bg3); 
+  stroke-width: 6; 
+}
+
+.score-ring-fill { 
+  fill: none; 
+  stroke-width: 6; 
+  stroke-linecap: round;
+  transition: stroke-dashoffset 1.2s cubic-bezier(0.4,0,0.2,1);
+}
+
+.score-text {
+  position: absolute; 
+  inset: 0;
+  display: flex; 
+  align-items: center; 
+  justify-content: center;
+  font-family: var(--mono); 
+  font-size: 14px; 
+  font-weight: 700;
+}
+
+.score-info .grade { 
+  font-family: var(--mono); 
+  font-size: 24px; 
+  font-weight: 700; 
+}
+
+.score-info .risk { 
+  font-size: 11px; 
+  color: var(--text-dim); 
+  margin-top: 2px; 
+}
+
+.score-info .checks-count { 
+  font-size: 10px; 
+  color: var(--text-muted); 
+  font-family: var(--mono); 
+}
+
+/* Progress */
+.progress-wrap {
+  background: var(--bg1); 
+  border: 1px solid var(--border);
+  border-radius: 8px; 
+  padding: 14px 16px;
+}
+
+.progress-header {
+  display: flex; 
+  justify-content: space-between; 
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.progress-title {
+  font-family: var(--mono); 
+  font-size: 11px; 
+  color: var(--text-dim);
+}
+
+.progress-pct {
+  font-family: var(--mono); 
+  font-size: 11px; 
+  font-weight: 600; 
+  color: var(--teal);
+}
+
+.progress-track {
+  height: 4px; 
+  background: var(--bg3); 
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%; 
+  background: linear-gradient(90deg, var(--teal), #00f7c3);
+  border-radius: 2px;
+  transition: width 0.4s ease;
+  position: relative;
+}
+
+.progress-fill::after {
+  content: '';
+  position: absolute; 
+  right: 0; 
+  top: -4px;
+  width: 12px; 
+  height: 12px;
+  background: var(--teal);
+  border-radius: 50%;
+  box-shadow: 0 0 12px var(--teal);
+}
+
+.progress-fill.security-fill { 
+  background: linear-gradient(90deg, var(--amber), #ffcc02); 
+}
+
+.progress-fill.security-fill::after { 
+  background: var(--amber); 
+  box-shadow: 0 0 12px var(--amber); 
+}
+
+.progress-fill.sentinel-fill { 
+  background: linear-gradient(90deg, var(--purple), #c084fc); 
+}
+
+.progress-fill.sentinel-fill::after { 
+  background: var(--purple); 
+  box-shadow: 0 0 12px var(--purple); 
+}

@@ -1,0 +1,399 @@
+/* ─────────────────────────────────────────────────────────────────────────── */
+/* Execution Handlers — Full Logic from Original                               */
+/* ─────────────────────────────────────────────────────────────────────────── */
+
+import { query, escHtml } from '../utils/helpers.js';
+import { CONFIG, SELECTORS } from '../utils/config.js';
+import { setStatus, setProgress, switchResultTab, updateBaselineInfo } from '../modules/ui.js';
+import { log, clearLogs } from '../modules/logger.js';
+import { getState, setState } from '../modules/state.js';
+
+export function initExecutionHandlers() {
+  // Already handled in app.js via onclick handlers
+}
+
+function disableButtons(disabled) {
+  [SELECTORS.runStandardBtn, SELECTORS.runSecurityBtn, SELECTORS.runSentinelBtn].forEach(sel => {
+    const btn = query(sel);
+    if (btn) btn.disabled = disabled;
+  });
+}
+
+function clearResults() {
+  setState({ allResults: [], allRegressions: [], allVulns: [] });
+  document.getElementById('stepsBody').innerHTML = '';
+  document.getElementById('vulnsBody').innerHTML = '';
+  document.getElementById('regressionsContent').innerHTML = '<div class="empty-state"><div class="empty-icon">🟢</div><div class="empty-text">Aucune régression détectée</div></div>';
+  document.getElementById('statsRow').innerHTML = '';
+  document.getElementById('progressSection').style.display = 'none';
+  document.getElementById('aiAnalysis').style.display = 'none';
+  document.getElementById('emptyState').style.display = 'flex';
+  document.getElementById('badge-steps').textContent = '–';
+  document.getElementById('badge-regressions').textContent = '–';
+  document.getElementById('badge-vulns').textContent = '–';
+}
+
+function addStepRow(r, idx) {
+  const tbody = document.getElementById('stepsBody');
+  const tr = document.createElement('tr');
+  tr.className = 'step-row';
+  tr.style.animationDelay = (idx * 0.05) + 's';
+  tr.innerHTML = `
+    <td style="font-family:var(--mono);font-size:11px;color:var(--text-muted)">${r.step||idx}</td>
+    <td><span class="action-tag">${r.action||''}</span></td>
+    <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.description||'')}</td>
+    <td><span class="badge ${r.status||'SKIP'}">${r.status||'SKIP'}</span></td>
+    <td style="font-size:11px;color:var(--text-dim);max-width:220px;overflow:hidden;text-overflow:ellipsis">${escHtml(r.message||'')}</td>
+    <td><span class="ms-tag">${r.duration_ms||0}</span></td>`;
+  tbody.appendChild(tr);
+  document.getElementById('badge-steps').textContent = tbody.rows.length;
+}
+
+function renderStandardStats(results) {
+  const passed = results.filter(r => r.status === 'PASS').length;
+  const failed = results.filter(r => r.status === 'FAIL').length;
+  const errors = results.filter(r => r.status === 'ERROR').length;
+  const total = results.length;
+  const rate = total ? Math.round(passed/total*100) : 0;
+
+  document.getElementById('statsRow').innerHTML = `
+    <div class="stats-row standard-stats">
+      <div class="stat-card accent-teal"><div class="stat-value">${total}</div><div class="stat-label">TOTAL</div></div>
+      <div class="stat-card accent-green"><div class="stat-value">${passed}</div><div class="stat-label">RÉUSSIS</div></div>
+      <div class="stat-card accent-red"><div class="stat-value">${failed}</div><div class="stat-label">ÉCHECS</div></div>
+      <div class="stat-card accent-amber"><div class="stat-value">${errors}</div><div class="stat-label">ERREURS</div></div>
+      <div class="stat-card ${rate===100?'accent-green':rate>=70?'accent-amber':'accent-red'}">
+        <div class="stat-value">${rate}%</div><div class="stat-label">TAUX</div>
+      </div>
+    </div>`;
+}
+
+async function loadBaselineInfo() {
+  const url = query('#baseUrl').value.trim();
+  if (!url) return;
+  try {
+    const resp = await fetch(`/baseline/info?url=${encodeURIComponent(url)}`);
+    const data = await resp.json();
+    updateBaselineInfo(data);
+  } catch(e) {}
+}
+
+export async function runStandard() {
+  const url = query('#baseUrl').value.trim();
+  const key = query('#apiKey').value.trim();
+  const scenario = query('#scenarioInput').value.trim();
+  if (!url || !scenario) return alert('URL et scénario requis');
+
+  clearResults();
+  disableButtons(true);
+  setStatus('running', 'EN COURS');
+  log('Démarrage — mode tests standards', 'info');
+  log(`Cible: ${url}`, 'info');
+
+  const state = getState();
+  if (state.eventSource) state.eventSource.close();
+
+  const es = new EventSource(`/run/standard?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&scenario=${encodeURIComponent(scenario)}`);
+  setState({ eventSource: es });
+
+  let stepIdx = 0;
+  let totalSteps = 0;
+  let allResults = [];
+
+  es.onmessage = function(e) {
+    const data = JSON.parse(e.data);
+
+    if (data.type === 'plan') {
+      totalSteps = data.total;
+      log(`Plan généré: "${data.title}" — ${totalSteps} étapes`, 'ai');
+      setProgress(0, 'standard');
+      document.getElementById('progressTitle').textContent = `Exécution — ${data.title}`;
+    } else if (data.type === 'step') {
+      stepIdx++;
+      const pct = (stepIdx / totalSteps) * 100;
+      setProgress(pct, 'standard');
+      allResults.push(data.result);
+      addStepRow(data.result, stepIdx);
+      const icon = data.result.status === 'PASS' ? '✓' : data.result.status === 'FAIL' ? '✗' : '!';
+      log(`[${stepIdx}/${totalSteps}] ${icon} ${data.result.description} — ${data.result.message}`,
+          data.result.status === 'PASS' ? 'success' : data.result.status === 'FAIL' ? 'error' : 'warn');
+    } else if (data.type === 'done') {
+      renderStandardStats(allResults);
+      if (data.analysis) {
+        document.getElementById('aiAnalysis').style.display = 'block';
+        document.getElementById('aiAnalysisText').textContent = data.analysis;
+        log('Analyse IA générée', 'ai');
+      }
+      const ok = allResults.every(r => r.status === 'PASS');
+      setStatus(ok ? 'done-ok' : 'done-fail', ok ? 'SUCCÈS' : 'ÉCHECS');
+      log(`Tests terminés — ${data.summary.passed}/${data.summary.total} réussis`, ok ? 'success' : 'error');
+      disableButtons(false);
+      es.close();
+    } else if (data.type === 'error') {
+      log('Erreur: ' + data.message, 'error');
+      setStatus('done-fail', 'ERREUR');
+      disableButtons(false);
+      es.close();
+    }
+  };
+
+  es.onerror = function() {
+    setStatus('idle', 'IDLE');
+    disableButtons(false);
+    if (es.readyState === EventSource.CLOSED) return;
+    log('Connexion SSE perdue', 'error');
+  };
+}
+
+function addVulnRow(r, idx) {
+  const tbody = document.getElementById('vulnsBody');
+  if (r.status !== 'VULN') return;
+  const tr = document.createElement('tr');
+  tr.className = 'step-row';
+  tr.innerHTML = `
+    <td style="font-family:var(--mono);font-size:10px;color:var(--text-muted)">${r.check_id||''}</td>
+    <td><span class="sev-badge MEDIUM">${r.owasp_id||'?'}</span></td>
+    <td style="font-size:11px;font-weight:500">${escHtml(r.name||r.description||'')}</td>
+    <td><span class="sev-badge ${r.severity}">${r.severity||'?'}</span></td>
+    <td><span class="badge VULN">VULN</span></td>
+    <td style="font-size:10px;color:var(--red);font-family:var(--mono);max-width:180px">${escHtml(r.vuln_details||r.message||'')}</td>`;
+  tbody.appendChild(tr);
+  const count = tbody.rows.length;
+  document.getElementById('badge-vulns').textContent = count;
+}
+
+function renderSecurityStats(score) {
+  const circumference = 2 * Math.PI * 26;
+  const offset = circumference - (score.score / 100) * circumference;
+  const ringColor = score.score >= 75 ? 'var(--green)' : score.score >= 50 ? 'var(--amber)' : 'var(--red)';
+
+  document.getElementById('statsRow').innerHTML = `
+    <div class="stats-row security-stats">
+      <div class="score-card">
+        <div class="score-ring-wrap">
+          <svg width="64" height="64" viewBox="0 0 60 60">
+            <circle class="score-ring-bg" cx="30" cy="30" r="26"/>
+            <circle class="score-ring-fill" cx="30" cy="30" r="26"
+              stroke="${ringColor}"
+              stroke-dasharray="${circumference}"
+              stroke-dashoffset="${offset}"/>
+          </svg>
+          <div class="score-text" style="color:${ringColor}">${score.score}</div>
+        </div>
+        <div class="score-info">
+          <div class="grade" style="color:${ringColor}">${score.grade}</div>
+          <div class="risk">Risque ${score.risk_level}</div>
+          <div class="checks-count">${score.total_checks} checks</div>
+        </div>
+      </div>
+      <div class="stat-card accent-green"><div class="stat-value">${score.passed}</div><div class="stat-label">PASS</div></div>
+      <div class="stat-card ${score.vulnerabilities>0?'accent-red':'accent-green'}">
+        <div class="stat-value">${score.vulnerabilities}</div><div class="stat-label">VULNÉRABILITÉS</div>
+      </div>
+      <div class="stat-card accent-amber"><div class="stat-value">${score.errors||0}</div><div class="stat-label">ERREURS</div></div>
+      <div class="stat-card accent-amber">
+        <div class="stat-value" style="font-size:14px">${Object.entries(score.by_severity||{}).map(([k,v])=>`${k[0]}:${v}`).join(' ')||'–'}</div>
+        <div class="stat-label">PAR SÉVÉRITÉ</div>
+      </div>
+    </div>`;
+}
+
+export async function runSecurity() {
+  const url = query('#baseUrl').value.trim();
+  const key = query('#apiKey').value.trim();
+  const desc = query('#secAppDesc').value.trim();
+  if (!url) return alert('URL requise');
+
+  clearResults();
+  disableButtons(true);
+  setStatus('running', 'AUDIT');
+  document.getElementById('rtab-vulns').style.display = 'flex';
+
+  const scanEl = document.createElement('div');
+  scanEl.className = 'scan-line';
+  document.body.appendChild(scanEl);
+  setTimeout(() => scanEl.remove(), 3500);
+
+  log('Démarrage audit de sécurité OWASP', 'ai');
+  log(`Cible: ${url}`, 'info');
+
+  const state = getState();
+  if (state.eventSource) state.eventSource.close();
+
+  const es = new EventSource(`/run/security?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&desc=${encodeURIComponent(desc)}`);
+  setState({ eventSource: es });
+
+  let checkIdx = 0, totalChecks = 0;
+  let allResults = [], allVulns = [];
+
+  es.onmessage = function(e) {
+    const data = JSON.parse(e.data);
+
+    if (data.type === 'plan') {
+      totalChecks = data.total;
+      log(`Plan d'audit: ${totalChecks} checks OWASP générés`, 'ai');
+      setProgress(0, 'security');
+      document.getElementById('progressTitle').textContent = `Audit OWASP — ${totalChecks} checks`;
+    } else if (data.type === 'check') {
+      checkIdx++;
+      setProgress((checkIdx / totalChecks) * 100, 'security');
+      allResults.push(data.result);
+      addStepRow({
+        step: checkIdx,
+        action: data.result.owasp_id || 'SEC',
+        description: data.result.name,
+        status: data.result.status,
+        message: data.result.message,
+        duration_ms: data.result.duration_ms,
+      }, checkIdx);
+      if (data.result.status === 'VULN') {
+        allVulns.push(data.result);
+        addVulnRow(data.result, checkIdx);
+        log(`⚠ VULNÉRABILITÉ [${data.result.severity}]: ${data.result.name} — ${data.result.message}`, 'vuln');
+        switchResultTab('vulns');
+      } else {
+        log(`[${checkIdx}/${totalChecks}] ${data.result.name}: ${data.result.message}`,
+          data.result.status === 'PASS' ? 'success' : 'warn');
+      }
+    } else if (data.type === 'done') {
+      renderSecurityStats(data.score);
+      const vulnCount = allVulns.length;
+      const status = vulnCount === 0 ? 'done-ok' : data.score.grade === 'F' ? 'done-fail' : 'done-warn';
+      setStatus(status, `SCORE ${data.score.score}/100`);
+      log(`Audit terminé — Score: ${data.score.score}/100 (${data.score.grade}) — ${vulnCount} vulnérabilité(s)`,
+          vulnCount === 0 ? 'success' : 'vuln');
+      disableButtons(false);
+      es.close();
+    } else if (data.type === 'error') {
+      log('Erreur: ' + data.message, 'error');
+      setStatus('idle', 'IDLE');
+      disableButtons(false);
+      es.close();
+    }
+  };
+}
+
+function renderSentinelStats(summary) {
+  const health = summary.health_status;
+  const healthColors = {HEALTHY:'var(--green)',DEGRADED:'var(--amber)',CRITICAL:'var(--red)'};
+  const hc = healthColors[health] || 'var(--text-dim)';
+
+  document.getElementById('statsRow').innerHTML = `
+    <div class="stats-row sentinel-stats">
+      <div class="stat-card" style="border-color:${hc};background:${hc}11">
+        <div class="stat-value" style="color:${hc};font-size:14px">${health}</div>
+        <div class="stat-label">SANTÉ</div>
+      </div>
+      <div class="stat-card accent-green"><div class="stat-value">${summary.passed}</div><div class="stat-label">RÉUSSIS</div></div>
+      <div class="stat-card ${summary.failed>0?'accent-red':''}">
+        <div class="stat-value">${summary.failed}</div><div class="stat-label">ÉCHECS</div>
+      </div>
+      <div class="stat-card ${summary.regressions_critical>0?'accent-red':summary.regressions_warning>0?'accent-amber':''}">
+        <div class="stat-value">${summary.regressions_total}</div><div class="stat-label">RÉGRESSIONS</div>
+      </div>
+      <div class="stat-card accent-red">
+        <div class="stat-value">${summary.regressions_critical}</div><div class="stat-label">CRITIQUES</div>
+      </div>
+    </div>`;
+}
+
+function renderRegressions(regressions) {
+  const container = document.getElementById('regressionsContent');
+  if (!regressions || regressions.length === 0) {
+    container.innerHTML = '<div class="empty-state"><div class="empty-icon">🟢</div><div class="empty-text">Aucune régression détectée</div><div class="empty-sub">Votre application se comporte comme la baseline</div></div>';
+    document.getElementById('badge-regressions').textContent = '0';
+    return;
+  }
+
+  document.getElementById('badge-regressions').textContent = regressions.length;
+  const list = document.createElement('div');
+  list.className = 'regression-list';
+
+  regressions.forEach(r => {
+    const icons = {CRITICAL:'🔴', WARNING:'🟡', INFO:'🔵'};
+    const div = document.createElement('div');
+    div.className = `regression-card ${r.severity}`;
+    div.innerHTML = `
+      <div class="reg-icon">${icons[r.severity]||'⚪'}</div>
+      <div class="reg-main">
+        <div class="reg-type">${escHtml(r.label||r.type)}</div>
+        <div class="reg-endpoint">${escHtml(r.endpoint)}</div>
+        <div class="reg-detail">${escHtml(r.details||'')}</div>
+        <div class="reg-diff">
+          <span class="before">${escHtml(r.baseline)}</span>
+          <span class="arrow">→</span>
+          <span class="after">${escHtml(r.current)}</span>
+        </div>
+      </div>
+      <span class="sev-badge ${r.severity}">${r.severity}</span>`;
+    list.appendChild(div);
+  });
+
+  container.innerHTML = '';
+  container.appendChild(list);
+}
+
+export async function runSentinel() {
+  const url = query('#baseUrl').value.trim();
+  const key = query('#apiKey').value.trim();
+  const scenario = query('#sentinelScenario').value.trim();
+  if (!url || !scenario) return alert('URL et scénario requis');
+
+  clearResults();
+  disableButtons(true);
+  setStatus('running', 'SENTINELLE');
+  document.getElementById('rtab-regressions').style.display = 'flex';
+  log('Démarrage mode Sentinelle', 'ai');
+
+  const state = getState();
+  if (state.eventSource) state.eventSource.close();
+
+  const es = new EventSource(`/run/sentinel?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&scenario=${encodeURIComponent(scenario)}`);
+  setState({ eventSource: es });
+
+  let stepIdx = 0, totalSteps = 0;
+  let allResults = [];
+
+  es.onmessage = function(e) {
+    const data = JSON.parse(e.data);
+
+    if (data.type === 'plan') {
+      totalSteps = data.total;
+      setProgress(0, 'sentinel');
+      log(`Plan Sentinelle: ${totalSteps} étapes`, 'ai');
+    } else if (data.type === 'step') {
+      stepIdx++;
+      setProgress((stepIdx/totalSteps)*100, 'sentinel');
+      allResults.push(data.result);
+      addStepRow(data.result, stepIdx);
+      log(`[${stepIdx}/${totalSteps}] ${data.result.description} — ${data.result.message}`,
+          data.result.status === 'PASS' ? 'success' : 'error');
+    } else if (data.type === 'done') {
+      renderSentinelStats(data.summary);
+      renderRegressions(data.regressions);
+      updateBaselineInfo(data.baseline_info);
+
+      const health = data.summary.health_status;
+      const statusMap = {HEALTHY:'done-ok', DEGRADED:'done-warn', CRITICAL:'done-fail'};
+      setStatus(statusMap[health]||'idle', health);
+
+      if (data.regressions.length > 0) {
+        log(`${data.regressions.length} régression(s) détectée(s)!`, 'warn');
+        switchResultTab('regressions');
+      } else {
+        log('Aucune régression — baseline confirmée', 'success');
+      }
+
+      if (data.baseline_info && !data.baseline_info.exists) {
+        log('✅ Baseline créée — référence pour les prochains tests', 'success');
+      }
+      disableButtons(false);
+      es.close();
+    } else if (data.type === 'error') {
+      log('Erreur: ' + data.message, 'error');
+      setStatus('idle', 'IDLE');
+      disableButtons(false);
+      es.close();
+    }
+  };
+}

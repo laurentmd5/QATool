@@ -1,0 +1,51 @@
+/* ─── TABLES ────────────────────────────────────────────────────────────── */
+.table-wrap {
+  background: var(--bg1); 
+  border: 1px solid var(--border); 
+  border-radius: 8px; 
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.steps-table { 
+  width: 100%; 
+  border-collapse: collapse; 
+}
+
+.steps-table th {
+  text-align: left; 
+  padding: 8px 12px;
+  font-family: var(--mono); 
+  font-size: 9px; 
+  font-weight: 600;
+  color: var(--text-muted); 
+  letter-spacing: 0.1em; 
+  text-transform: uppercase;
+  background: var(--bg1); 
+  border-bottom: 1px solid var(--border);
+  position: sticky; 
+  top: 0; 
+  z-index: 10;
+  white-space: nowrap;
+}
+
+.steps-table td {
+  padding: 9px 12px;
+  font-size: 12px; 
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  word-break: break-word;
+}
+
+.steps-table tr:hover td { 
+  background: var(--bg1); 
+}
+
+.steps-table tr.step-row { 
+  animation: fadeInRow 0.3s ease forwards; 
+  opacity: 0; 
+}
+
+@keyframes fadeInRow { 
+  to { opacity: 1; } 
+}

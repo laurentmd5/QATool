@@ -1,0 +1,47 @@
+/* ─── LOGS ──────────────────────────────────────────────────────────────── */
+.log-stream {
+  background: var(--bg1); 
+  border: 1px solid var(--border);
+  border-radius: 8px; 
+  padding: 12px; 
+  font-family: var(--mono); 
+  font-size: 11px;
+  overflow-y: auto; 
+  overflow-x: hidden;
+  min-height: 200px;
+  flex: 1;
+}
+
+.log-line { 
+  padding: 2px 0; 
+}
+
+.log-line .ts { 
+  color: var(--text-muted); 
+  margin-right: 8px; 
+}
+
+.log-line.info { 
+  color: var(--text-dim); 
+}
+
+.log-line.success { 
+  color: var(--green); 
+}
+
+.log-line.error { 
+  color: var(--red); 
+}
+
+.log-line.warn { 
+  color: var(--amber); 
+}
+
+.log-line.ai { 
+  color: var(--purple); 
+}
+
+.log-line.vuln { 
+  color: var(--red); 
+  font-weight: 600; 
+}
