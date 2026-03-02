@@ -127,3 +127,30 @@
   color: var(--text-muted); 
   opacity: 0.6; 
 }
+/* Fix Cards — Remédiation Code */
+.fix-card {
+  transition: all 0.2s ease;
+  animation: slideIn 0.3s ease-out;
+}
+
+.fix-card:hover {
+  background: rgba(245, 157, 11, 0.12) !important;
+  transform: translateX(2px);
+}
+
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+#fixesTabContent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

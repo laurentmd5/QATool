@@ -330,6 +330,7 @@ class CLIv2:
                 )
                 if fixes:
                     self.log(f"✅ {len(fixes)} correction(s) générée(s)", style="green")
+                    self._print_fixes(fixes)
             except Exception as e:
                 self.log(f"⚠️  Erreur Fix Advisor: {e}", style="yellow")
 
@@ -598,6 +599,81 @@ class CLIv2:
                 print("\n  VULNÉRABILITÉS :")
                 for v in vulns:
                     print(f"  ⚠️  [{v.get('severity')}] {v.get('name','')} — {v.get('endpoint','')}")
+
+    def _print_fixes(self, fixes: list):
+        """Affiche les recommendations de fix générées par Gemini."""
+        if not fixes:
+            return
+
+        self.print("")
+        if HAS_RICH:
+            self.console.rule("[bold cyan]📋 Guide de Remédiation — Code Corrigé")
+            for idx, fix in enumerate(fixes, 1):
+                sev_color = {
+                    "CRITICAL": "red", "HIGH": "orange3", "MEDIUM": "yellow"
+                }.get(fix.get("severity"), "dim")
+                
+                # En-tête
+                self.console.print(
+                    f"\n  [{sev_color}]█[/{sev_color}] "
+                    f"{idx}. [{sev_color}]{fix.get('severity')}[/{sev_color}] "
+                    f"[bold]{fix.get('vulnerability_type', '?')}[/bold]"
+                )
+                self.console.print(f"     Endpoint: [cyan]{fix.get('endpoint', '?')}[/cyan]")
+                
+                # Cause racine
+                if fix.get("root_cause"):
+                    self.console.print(f"     Cause: {fix['root_cause']}")
+                
+                # Code AVANT/APRÈS (panel)
+                if fix.get("affected_code") and fix.get("fixed_code"):
+                    from rich.panel import Panel
+                    from rich.syntax import Syntax
+                    
+                    before_code = fix["affected_code"][:250]
+                    after_code = fix["fixed_code"][:250]
+                    
+                    before_panel = Panel(
+                        before_code, title="[red]❌ AVANT (VULNÉRABLE)[/red]",
+                        border_style="red", expand=False
+                    )
+                    after_panel = Panel(
+                        after_code, title="[green]✅ APRÈS (CORRIGÉ)[/green]",
+                        border_style="green", expand=False
+                    )
+                    
+                    self.console.print(before_panel)
+                    self.console.print(after_panel)
+                elif fix.get("fixed_code"):
+                    self.console.print("     [green]✓ Code corrigé:[/green]")
+                    self.console.print(f"       [dim]{fix['fixed_code'][:200]}[/dim]")
+                
+                # Explication
+                if fix.get("explanation"):
+                    self.console.print(f"     [dim]💡 {fix['explanation'][:120]}[/dim]")
+                
+                # Test case
+                if fix.get("test_case"):
+                    self.console.print(f"     [dim]🧪 Test: {fix['test_case'][:100]}[/dim]")
+                
+                # Références
+                if fix.get("references"):
+                    refs_str = " • ".join(fix["references"][:2])
+                    self.console.print(f"     [dim]📚 {refs_str}[/dim]")
+        else:
+            # Fallback plain text
+            print("\n" + "="*60)
+            print("GUIDE DE REMÉDIATION")
+            print("="*60)
+            for idx, fix in enumerate(fixes, 1):
+                print(f"\n{idx}. [{fix.get('severity')}] {fix.get('vulnerability_type', '?')}")
+                print(f"   Endpoint: {fix.get('endpoint', '?')}")
+                if fix.get("root_cause"):
+                    print(f"   Cause: {fix['root_cause']}")
+                if fix.get("explanation"):
+                    print(f"   Solution: {fix['explanation'][:120]}")
+                if fix.get("test_case"):
+                    print(f"   Test: {fix['test_case'][:100]}")
 
     def _print_sentinel_summary(self, summary: dict, regressions: list, baseline_info: dict):
         health = summary.get("health_status", "?")

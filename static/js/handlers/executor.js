@@ -170,23 +170,68 @@ function addFixRow(fix) {
   
   const fixEl = document.createElement('div');
   fixEl.className = 'fix-card';
-  fixEl.style.cssText = `margin:12px 0;padding:12px;background:rgba(245,157,11,0.05);border-left:3px solid #f59e0b;border-radius:6px;font-size:11px;line-height:1.5`;
+  fixEl.style.cssText = `margin:12px 0;padding:14px;background:rgba(245,157,11,0.08);border-left:4px solid #f59e0b;border-radius:8px;font-size:11px;line-height:1.6`;
   
   const severity = fix.severity || 'MEDIUM';
   const sevColor = severity === 'CRITICAL' ? '#ef4444' : severity === 'HIGH' ? '#f97316' : '#f59e0b';
   
+  // Code AVANT/APRÈS
+  let codeSection = '';
+  if (fix.affected_code && fix.fixed_code) {
+    const beforeCode = escHtml((fix.affected_code || '').substring(0, 280));
+    const afterCode = escHtml((fix.fixed_code || '').substring(0, 280));
+    codeSection = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
+      <div>
+        <div style="font-weight:600;color:#d32f2f;font-size:10px;margin-bottom:4px">❌ AVANT (Vulnérable)</div>
+        <div style="background:rgba(211,47,47,0.1);padding:6px;border-radius:4px;font-family:var(--mono);font-size:8px;overflow:auto;max-height:100px;color:var(--text-code);border-left:2px solid #d32f2f">
+${beforeCode}
+        </div>
+      </div>
+      <div>
+        <div style="font-weight:600;color:#27ae60;font-size:10px;margin-bottom:4px">✅ APRÈS (Corrigé)</div>
+        <div style="background:rgba(39,174,96,0.1);padding:6px;border-radius:4px;font-family:var(--mono);font-size:8px;overflow:auto;max-height:100px;color:var(--text-code);border-left:2px solid #27ae60">
+${afterCode}
+        </div>
+      </div>
+    </div>`;
+  } else if (fix.fixed_code) {
+    const code = escHtml((fix.fixed_code || '').substring(0, 350));
+    codeSection = `
+    <div style="margin-top:8px">
+      <div style="font-weight:600;color:#27ae60;font-size:10px;margin-bottom:4px">✅ Code Corrigé</div>
+      <div style="background:rgba(39,174,96,0.1);padding:6px;border-radius:4px;font-family:var(--mono);font-size:8px;overflow:auto;max-height:100px;color:var(--text-code);border-left:2px solid #27ae60">
+${code}
+      </div>
+    </div>`;
+  }
+  
+  // Test case et Références
+  let testRefSection = '';
+  if (fix.test_case || (fix.references && fix.references.length > 0)) {
+    testRefSection = '<div style="margin-top:8px;border-top:1px solid rgba(255,255,255,0.1);padding-top:8px">';
+    
+    if (fix.test_case) {
+      testRefSection += `<div style="margin-bottom:6px"><strong style="color:var(--amber)">🧪 Test Case:</strong><br><span style="color:var(--text-dim);font-style:italic">${escHtml(fix.test_case.substring(0, 120))}</span></div>`;
+    }
+    
+    if (fix.references && fix.references.length > 0) {
+      const refs = fix.references.slice(0, 2).map(r => `<span style="background:rgba(100,200,255,0.2);padding:2px 6px;border-radius:3px;margin-right:4px;color:#60a5fa">${escHtml(r)}</span>`).join('');
+      testRefSection += `<div><strong style="color:var(--blue)">📚 Références:</strong><br>${refs}</div>`;
+    }
+    
+    testRefSection += '</div>';
+  }
+  
   fixEl.innerHTML = `
-    <div style="display:flex;justify-content:space-between;margin-bottom:8px">
-      <div style="font-weight:600;color:${sevColor}">[${severity}] ${escHtml(fix.vulnerability_type || 'Fix')}</div>
-      <div style="color:var(--text-muted);font-family:var(--mono)">${escHtml(fix.endpoint || '?')}</div>
+    <div style="display:flex;justify-content:space-between;margin-bottom:8px;flex-wrap:wrap;gap:6px">
+      <div style="font-weight:600;color:${sevColor};flex:1">[${severity}] ${escHtml(fix.vulnerability_type || 'Fix')}</div>
+      <div style="color:var(--text-muted);font-family:var(--mono);font-size:10px">${escHtml(fix.endpoint || '?')}</div>
     </div>
-    <div style="color:var(--text-dim);margin-bottom:6px">
-      <strong>Cause:</strong> ${escHtml(fix.root_cause || '?')}<br>
-      <strong>Solution:</strong> ${escHtml((fix.explanation || '').substring(0, 150))}...
-    </div>
-    <div style="background:rgba(0,0,0,0.3);padding:8px;border-radius:4px;font-family:var(--mono);font-size:9px;max-height:120px;overflow:auto;white-space:pre-wrap;word-break:break-word;color:var(--text-code)">
-${escHtml((fix.fixed_code || '').substring(0, 400))}
-    </div>
+    ${fix.root_cause ? `<div style="color:var(--text-dim);margin-bottom:6px"><strong>🔍 Cause:</strong> ${escHtml(fix.root_cause)}</div>` : ''}
+    ${fix.explanation ? `<div style="color:var(--text-dim);margin-bottom:6px"><strong>💡 Solution:</strong> ${escHtml(fix.explanation.substring(0, 140))}</div>` : ''}
+    ${codeSection}
+    ${testRefSection}
   `;
   
   container.appendChild(fixEl);

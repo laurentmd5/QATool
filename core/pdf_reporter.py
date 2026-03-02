@@ -389,29 +389,60 @@ class PDFReporter:
         
         if fixes:
             story.append(PageBreak())
-            story.append(Paragraph("Guide de Remediation", styles["SectionHeading"]))
+            story.append(Paragraph("📋 Guide de Remédiation — Actions Recommandées", styles["SectionHeading"]))
             story.append(Spacer(1, 5*mm))
             
-            quick_wins = [f for f in fixes if f.get("severity") in ("CRITICAL", "HIGH")][:10]
+            quick_wins = [f for f in fixes if f.get("severity") in ("CRITICAL", "HIGH")][:15]
             
             for idx, fix in enumerate(quick_wins, 1):
                 sev_style = self._get_severity_style(fix.get("severity", "?"))
                 
-                fix_html = f"""
-                <b>{idx}. {sev_style['icon']} {fix.get('vulnerability_type', '?')}</b><br/>
-                <b>Endpoint:</b> <font face="Courier">{fix.get('endpoint', '?')}</font><br/>
-                <b>Cause:</b> {fix.get('root_cause', '')[:80]}<br/>
-                <b>Explication:</b> {fix.get('explanation', '')[:120]}
-                """
-                story.append(Paragraph(fix_html, styles["BodyText"]))
+                # En-tête fix
+                fix_header = f"{idx}. {sev_style['icon']} {fix.get('vulnerability_type', '?')}"
+                story.append(Paragraph(f"<b>{fix_header}</b>", styles["SubsectionHeading"]))
                 
-                # Code snippet en boîte
+                # Endpoint et ID
+                endpoint_html = f"<b>Endpoint:</b> <font face='Courier'>{fix.get('endpoint', '?')}</font>  •  <b>Fix ID:</b> {fix.get('fix_id', '?')[:15]}"
+                story.append(Paragraph(endpoint_html, styles["BodyText"]))
+                
+                # Cause racine
+                if fix.get("root_cause"):
+                    cause_html = f"<b>🔍 Cause racine:</b> {fix.get('root_cause', '')}"
+                    story.append(Paragraph(cause_html, styles["BodyText"]))
+                
+                story.append(Spacer(1, 2*mm))
+                
+                # Code AVANT (affecté)
+                if fix.get("affected_code"):
+                    story.append(Paragraph("<b>❌ Code affecté (AVANT):</b>", styles["SubsectionHeading"]))
+                    code_before = fix["affected_code"][:350]
+                    story.append(Paragraph(f"<font face='Courier' size='7'><font color='#d32f2f'>{code_before}</font></font>", styles["Code"]))
+                    story.append(Spacer(1, 3*mm))
+                
+                # Code APRÈS (corrigé)
                 if fix.get("fixed_code"):
-                    code = fix["fixed_code"][:200]
-                    story.append(Paragraph(f"<b>✓ Code corrigé:</b>", styles["SubsectionHeading"]))
-                    story.append(Paragraph(f"<font face='Courier' size='7'>{code}...</font>", styles["Code"]))
+                    story.append(Paragraph("<b>✅ Code corrigé (APRÈS):</b>", styles["SubsectionHeading"]))
+                    code_after = fix["fixed_code"][:350]
+                    story.append(Paragraph(f"<font face='Courier' size='7'><font color='#27ae60'>{code_after}</font></font>", styles["Code"]))
+                    story.append(Spacer(1, 3*mm))
                 
-                story.append(Spacer(1, 4*mm))
+                # Explication détaillée
+                if fix.get("explanation"):
+                    expl_html = f"<b>💡 Explication:</b> {fix.get('explanation', '')[:200]}"
+                    story.append(Paragraph(expl_html, styles["BodyText"]))
+                
+                # Test case
+                if fix.get("test_case"):
+                    test_html = f"<b>🧪 Test case:</b> <i>{fix.get('test_case', '')[:150]}</i>"
+                    story.append(Paragraph(test_html, styles["BodyText"]))
+                
+                # Références OWASP
+                if fix.get("references"):
+                    refs = " • ".join(str(r) for r in fix.get("references", [])[:3])
+                    refs_html = f"<b>📚 Références:</b> {refs}"
+                    story.append(Paragraph(refs_html, styles["BodyText"]))
+                
+                story.append(Spacer(1, 6*mm))
         
         # ═══════════════════════════════════════════════════════════════════════
         # PAGE FINALE: CONCLUSION
