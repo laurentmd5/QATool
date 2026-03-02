@@ -69,7 +69,7 @@ class FixAdvisor:
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
         self._client = None
-        self.model_name = "gemini-2.0-flash"
+        self.model_name = "gemini-3-flash-preview"
 
     def is_configured(self) -> bool:
         return bool(self.api_key and self.api_key.strip())
@@ -77,16 +77,12 @@ class FixAdvisor:
     def _get_client(self):
         if not self._client:
             try:
-                import google.generativeai as genai
-                genai.configure(api_key=self.api_key)
-                self._client = genai.GenerativeModel(
-                    model_name=self.model_name,
-                    system_instruction=FIX_SYSTEM_PROMPT
-                )
+                from google import genai
+                self._client = genai.Client(api_key=self.api_key)
             except ImportError:
                 raise ImportError(
-                    "Module 'google-generativeai' manquant.\n"
-                    "Installez-le avec : pip install google-generativeai"
+                    "Module 'google-genai' manquant.\n"
+                    "Installez-le avec : pip install google-genai"
                 )
         return self._client
 
@@ -130,7 +126,7 @@ class FixAdvisor:
 
         client = self._get_client()
 
-        prompt = f"""
+        user_prompt = f"""
 Analyser cette vulnérabilité et générer une correction:
 
 Framework: {app_framework}
@@ -143,9 +139,13 @@ Détails: {vuln.get('vuln_details', '')}
 
 Génère le JSON de fix sous le format spécifié.
 """
+        full_prompt = f"{FIX_SYSTEM_PROMPT}\n\n{user_prompt}"
 
         try:
-            response = client.generate_content(prompt)
+            response = client.models.generate_content(
+                model=self.model_name,
+                contents=full_prompt
+            )
             text = response.text.strip()
 
             # Parser la réponse JSON

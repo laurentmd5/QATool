@@ -57,12 +57,12 @@ Sois précis, pratique et génère des tests complets qui couvrent les cas nomin
 
 
 class GeminiAgent:
-    """Agent IA basé sur Gemini pour la génération de tests."""
+    """Agent IA basé sur Gemini 3 pour la génération de tests."""
 
     def __init__(self, api_key: Optional[str] = None):
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
         self._client = None
-        self.model_name = "gemini-2.0-flash"
+        self.model_name = "gemini-3-flash-preview"
 
     def is_configured(self) -> bool:
         return bool(self.api_key and self.api_key.strip())
@@ -70,16 +70,12 @@ class GeminiAgent:
     def _get_client(self):
         if not self._client:
             try:
-                import google.generativeai as genai
-                genai.configure(api_key=self.api_key)
-                self._client = genai.GenerativeModel(
-                    model_name=self.model_name,
-                    system_instruction=SYSTEM_PROMPT
-                )
+                from google import genai
+                self._client = genai.Client(api_key=self.api_key)
             except ImportError:
                 raise ImportError(
-                    "Module 'google-generativeai' manquant.\n"
-                    "Installez-le avec : pip install google-generativeai"
+                    "Module 'google-genai' manquant.\n"
+                    "Installez-le avec : pip install google-genai"
                 )
         return self._client
 
@@ -100,17 +96,21 @@ class GeminiAgent:
                 "Définissez GEMINI_API_KEY ou entrez la clé dans l'interface."
             )
 
-        prompt = f"""Application cible : {base_url}
+        user_prompt = f"""Application cible : {base_url}
         
 Scénario de test à automatiser :
 {scenario}
 
 Génère un plan de test JSON complet pour tester ce scénario sur cette application.
 Utilise uniquement les actions disponibles décrites dans tes instructions.
-Assure-toi que les endpoints sont relatifs (commençant par /)."""
+Assure-toi que les endpoints sont relatifs (commençant par/)."""
 
+        full_prompt = f"{SYSTEM_PROMPT}\n\n{user_prompt}"
         client = self._get_client()
-        response = client.generate_content(prompt)
+        response = client.models.generate_content(
+            model=self.model_name,
+            contents=full_prompt
+        )
         raw_text = response.text.strip()
 
         # Nettoyer la réponse si elle contient du markdown
@@ -165,8 +165,14 @@ Génère un rapport de 3-4 phrases maximum avec :
 3. Recommandations"""
 
         try:
+            full_prompt = f"""Tu es un expert en analyse de tests QA. Analyse ces résultats et génère un rapport concis en français (3-4 phrases max).
+
+{prompt}"""
             client = self._get_client()
-            response = client.generate_content(prompt)
+            response = client.models.generate_content(
+                model=self.model_name,
+                contents=full_prompt
+            )
             return response.text.strip()
         except Exception:
             return self._generate_basic_report(results)

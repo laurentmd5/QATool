@@ -11,7 +11,7 @@ app:
 gemini:
   # Clé API — préférez la variable d'environnement GEMINI_API_KEY
   # api_key: "AIzaSy..."
-  model: "gemini-2.0-flash"
+  model: "gemini-3-flash-preview"
 
 dashboard:
   port: 7777

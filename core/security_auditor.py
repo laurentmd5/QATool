@@ -101,18 +101,14 @@ class SecurityAuditor:
         self._audit_plan = None
 
     def generate_audit_plan(self, app_description: str = "") -> dict:
-        """Génère un plan d'audit de sécurité via Gemini."""
+        """Génère un plan d'audit de sécurité via Gemini 3."""
         try:
-            import google.generativeai as genai
-            genai.configure(api_key=self.api_key)
-            model = genai.GenerativeModel(
-                model_name="gemini-2.0-flash",
-                system_instruction=SECURITY_SYSTEM_PROMPT,
-            )
+            from google import genai
+            client = genai.Client(api_key=self.api_key)
         except ImportError:
-            raise ImportError("Installez google-generativeai: pip install google-generativeai")
+            raise ImportError("Installez google-genai: pip install google-genai")
 
-        prompt = f"""Application cible : {self.base_url}
+        user_prompt = f"""Application cible : {self.base_url}
 Description : {app_description or 'Application web Python (Flask/Django)'}
 
 Génère un plan d'audit de sécurité OWASP complet et ciblé pour cette application.
@@ -120,7 +116,11 @@ Inclus des checks pour les vulnérabilités les plus fréquentes sur les APIs Py
 Les endpoints de test doivent être réalistes pour une app web standard.
 Minimum 15 checks, maximum 30."""
 
-        response = model.generate_content(prompt)
+        full_prompt = f"{SECURITY_SYSTEM_PROMPT}\n\n{user_prompt}"
+        response = client.models.generate_content(
+            model="gemini-3-flash-preview",
+            contents=full_prompt
+        )
         raw = response.text.strip()
         if raw.startswith("```"):
             raw = "\n".join(raw.split("\n")[1:-1])
