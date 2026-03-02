@@ -1,7 +1,7 @@
 /* ─── MAIN LAYOUT ───────────────────────────────────────────────────────── */
 .layout {
   display: grid;
-  grid-template-columns: 300px 1fr;
+  grid-template-columns: 280px 1fr;
   grid-template-rows: 56px 1fr;
   height: 100vh;
   width: 100%;
@@ -9,8 +9,83 @@
   z-index: 1;
 }
 
-@media (max-width: 1024px) {
+/* ─── MOBILE & TABLET: < 768px ─── */
+@media (max-width: 767px) {
   .layout {
-    grid-template-columns: 250px 1fr;
+    grid-template-columns: 1fr;
+    grid-template-rows: 56px 1fr;
+  }
+  .sidebar {
+    position: fixed;
+    left: 0;
+    top: 56px;
+    width: 100%;
+    height: calc(100vh - 56px);
+    z-index: 100;
+    transform: translateX(-100%);
+    transition: transform 0.3s ease;
+  }
+  .sidebar.open {
+    transform: translateX(0);
+  }
+  .sidebar-toggle {
+    display: flex;
+  }
+}
+
+/* ─── TABLET: 768px - 1024px ─── */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .layout {
+    grid-template-columns: 240px 1fr;
+  }
+  .sidebar-toggle {
+    display: none;
+  }
+}
+
+/* ─── DESKTOP: 1025px - 1440px ─── */
+@media (min-width: 1025px) and (max-width: 1440px) {
+  .layout {
+    grid-template-columns: 300px 1fr;
+  }
+  .sidebar-toggle {
+    display: none;
+  }
+}
+
+/* ─── LARGE DESKTOP: 1441px - 1920px ─── */
+@media (min-width: 1441px) and (max-width: 1920px) {
+  .layout {
+    grid-template-columns: 340px 1fr;
+  }
+  .sidebar-toggle {
+    display: none;
+  }
+}
+
+/* ─── ULTRA-WIDE: >= 1921px ─── */
+@media (min-width: 1921px) {
+  .layout {
+    grid-template-columns: 380px 1fr;
+  }
+  .sidebar-toggle {
+    display: none;
+  }
+  .sidebar-section {
+    padding: 18px 20px;
+  }
+  .sidebar-label {
+    font-size: 10px;
+    margin-bottom: 12px;
+  }
+  .input-wrap input,
+  .input-wrap textarea,
+  .input-wrap select {
+    font-size: 12px;
+    padding: 10px 12px;
+  }
+  .exec-btn {
+    padding: 10px 14px;
+    font-size: 12px;
   }
 }

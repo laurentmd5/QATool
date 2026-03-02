@@ -141,6 +141,13 @@ Exemples :
     cli_p.add_argument("--output", default="")
     cli_p.add_argument("--reset-baseline", dest="reset_baseline", action="store_true")
 
+    # history
+    hist_p = subparsers.add_parser("history", help="View run history")
+    hist_p.add_argument("--url", default=app_cfg.get("url", ""))
+    hist_p.add_argument("--mode", choices=["TESTS", "SECURITY", "SENTINEL"], default="TESTS")
+    hist_p.add_argument("--days", type=int, default=30)
+    hist_p.add_argument("--export", default="")
+
     args = parser.parse_args()
 
     if args.cmd is None or args.cmd == "web":
@@ -149,7 +156,7 @@ Exemples :
         from interfaces.web_ui import launch_web
         launch_web(port=port, open_browser=open_browser)
 
-    elif args.cmd == "cli":
+    elif args.cmd == "cli" or args.cmd == "history":
         args = _apply_config_defaults(args, config)
         if getattr(args, "preset", ""):
             _apply_preset(args, config)

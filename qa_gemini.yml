@@ -93,3 +93,36 @@ fix_advisor:
   max_fixes: 10  # Nombre max de fixes à générer par audit
   framework: "flask"  # flask | django | fastapi
   auto_include_in_report: true
+
+# ── Authentication Configuration ───────────────────────────────────────
+
+auth:
+  # Authentication type: none | jwt | session | api_key | basic
+  type: none
+  
+  # For JWT authentication
+  # login_endpoint: "/api/auth/login"
+  # method: "POST"
+  # credentials:
+  #   email: "test@example.com"
+  #   password: "password"
+  # token_path: "token"  # JSON path in response (supports dotted notation)
+  # header_name: "Authorization"
+  # header_prefix: "Bearer"
+  # refresh_endpoint: "/api/auth/refresh"  # Optional
+  
+  # For API Key authentication
+  # api_key: "sk-1234567890..."  # Or use AUTH_APIKEY env var
+  # api_key_param: "X-Api-Key"  # Header name or query param name
+  
+  # For Basic auth
+  # credentials:
+  #   username: "admin"
+  #   password: "password"
+  
+  # For Session authentication (login_endpoint + session cookies)
+  # login_endpoint: "/login"
+  # method: "POST"
+  # credentials:
+  #   username: "admin"
+  #   password: "password"

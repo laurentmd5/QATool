@@ -6,12 +6,35 @@
   flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
-  flex-shrink: 0;
+  flex-shrink: 0;  transition: all 0.3s ease;
 }
+
+.sidebar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.sidebar::-webkit-scrollbar-track {
+  background: var(--bg2);
+}
+
+.sidebar::-webkit-scrollbar-thumb {
+  background: var(--border2);
+  border-radius: 3px;
+}
+
+.sidebar::-webkit-scrollbar-thumb:hover {
+  background: var(--border);}
 
 .sidebar-section {
   padding: 16px;
   border-bottom: 1px solid var(--border);
+  transition: padding 0.3s ease;
+}
+
+@media (min-width: 1921px) {
+  .sidebar-section {
+    padding: 18px 20px;
+  }
 }
 
 .sidebar-label {
@@ -74,11 +97,43 @@
   margin-top: 8px;
 }
 
+/* Sidebar Toggle Button */
+.sidebar-toggle {
+  display: none;
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  width: 40px;
+  height: 40px;
+  background: var(--bg2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--teal);
+  font-size: 20px;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  z-index: 101;
+  transition: all 0.2s;
+}
+
+.sidebar-toggle:hover {
+  background: var(--bg1);
+  border-color: var(--teal);
+}
+
 /* Mode Tabs */
 .mode-tabs {
   display: flex; 
   gap: 4px; 
   padding: 12px 16px 0;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 767px) {
+  .mode-tabs {
+    padding: 12px 16px 0;
+  }
 }
 
 .mode-tab {
@@ -236,4 +291,52 @@
 
 .reset-btn:hover { 
   background: #ff475744; 
+}
+
+/* ─── RESPONSIVE INPUTS FOR LARGE SCREENS ─────────────────────────────── */
+@media (min-width: 1441px) {
+  .input-wrap input,
+  .input-wrap textarea,
+  .input-wrap select {
+    font-size: 12px;
+    padding: 10px 12px;
+  }
+  
+  .input-wrap label {
+    font-size: 11px;
+    margin-bottom: 6px;
+  }
+  
+  .scenario-area {
+    min-height: 120px;
+  }
+  
+  .sidebar-label {
+    font-size: 10px;
+    margin-bottom: 12px;
+  }
+}
+
+@media (min-width: 1921px) {
+  .input-wrap input,
+  .input-wrap textarea,
+  .input-wrap select {
+    font-size: 13px;
+    padding: 11px 14px;
+    border-radius: 8px;
+  }
+  
+  .input-wrap label {
+    font-size: 12px;
+    margin-bottom: 8px;
+  }
+  
+  .scenario-area {
+    min-height: 140px;
+  }
+  
+  .sidebar-label {
+    font-size: 11px;
+    margin-bottom: 14px;
+  }
 }

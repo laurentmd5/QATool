@@ -5,8 +5,15 @@ Exécuteur de tests HTTP - interprète et exécute les étapes de test généré
 
 import time
 import requests
+import statistics
 from typing import Optional, Callable
 from urllib.parse import urljoin
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+try:
+    from .auth_manager import AuthManager
+except ImportError:
+    AuthManager = None
 
 
 class TestResult:
@@ -21,9 +28,10 @@ class TestResult:
         self.duration_ms = 0
         self.response_status = None
         self.response_body = None
+        self.load_metrics = None  # Optional[dict] for LOAD_TEST results
 
     def to_dict(self) -> dict:
-        return {
+        result = {
             "step": self.step,
             "action": self.action,
             "description": self.description,
@@ -32,6 +40,9 @@ class TestResult:
             "duration_ms": self.duration_ms,
             "response_status": self.response_status,
         }
+        if self.load_metrics:
+            result["load_metrics"] = self.load_metrics
+        return result
 
     def __repr__(self):
         icon = {"PASS": "✅", "FAIL": "❌", "ERROR": "⚠️", "PENDING": "⏳", "SKIP": "⏭️"}.get(self.status, "?")
@@ -41,7 +52,8 @@ class TestResult:
 class TestExecutor:
     """Exécute les plans de test HTTP sur une application cible."""
 
-    def __init__(self, base_url: str, timeout: int = 10, verify_ssl: bool = False):
+    def __init__(self, base_url: str, timeout: int = 10, verify_ssl: bool = False, 
+                 auth_config: Optional[dict] = None):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.verify_ssl = verify_ssl
@@ -52,6 +64,19 @@ class TestExecutor:
         })
         self._last_response: Optional[requests.Response] = None
         self._last_json: Optional[dict] = None
+        
+        # Auth support
+        self._auth_manager: Optional[AuthManager] = None
+        self._auth_report: Optional[dict] = None
+        
+        if auth_config and AuthManager:
+            try:
+                from .auth_manager import AuthConfig
+                auth_cfg = AuthConfig.from_dict(auth_config)
+                if auth_cfg.is_configured():
+                    self._auth_manager = AuthManager(auth_cfg, self.session)
+            except Exception:
+                pass  # Graceful degradation
 
     def _build_url(self, endpoint: str) -> str:
         if endpoint.startswith("http"):
@@ -92,6 +117,10 @@ class TestExecutor:
         steps = test_plan.get("steps", [])
         results = []
         total = len(steps)
+        
+        # Auto-authenticate at start if configured
+        if self._auth_manager:
+            self._auth_report = self.authenticate()
 
         for i, step_def in enumerate(steps):
             result = self._execute_step(step_def)
@@ -145,6 +174,7 @@ class TestExecutor:
             "CHECK_HEADER": self._handle_check_header,
             "CHECK_REDIRECT": self._handle_check_redirect,
             "ASSERT_NOT_CONTAINS": self._handle_assert_not_contains,
+            "LOAD_TEST": self._handle_load_test,
         }
 
         handler = handlers.get(action)
@@ -154,6 +184,21 @@ class TestExecutor:
             return
 
         handler(step_def, result)
+
+    def authenticate(self) -> dict:
+        """
+        Authenticate using configured auth manager.
+        
+        Returns:
+            dict: Auth report with keys: success, type, token_preview, message
+        """
+        if not self._auth_manager:
+            return {"success": False, "type": "none", "message": "No auth configured"}
+        
+        try:
+            return self._auth_manager.authenticate(self.session)
+        except Exception as e:
+            return {"success": False, "type": "unknown", "message": f"Auth error: {str(e)}"}
 
     # ─── Handlers ────────────────────────────────────────────────────────────
 
@@ -298,6 +343,108 @@ class TestExecutor:
         else:
             result.status = "FAIL"
             result.message = f"Texte interdit '{text_to_check}' trouvé dans la réponse"
+
+    def _handle_load_test(self, step: dict, result: TestResult):
+        """Send concurrent requests to test endpoint throughput and latency."""
+        endpoint = step.get("endpoint", "/")
+        concurrent_users = step.get("concurrent_users", 10)
+        total_requests = step.get("total_requests", 50)
+        method = step.get("method", "GET").upper()
+        data = step.get("data")
+        
+        # Validate parameters
+        if concurrent_users > 100:
+            result.status = "FAIL"
+            result.message = f"concurrent_users {concurrent_users} exceeds max 100"
+            return
+        
+        if concurrent_users > 50:
+            result.message = f"⚠️ Warning: Testing with {concurrent_users} concurrent users"
+        
+        latencies = []
+        errors = 0
+        successes = 0
+        
+        def make_single_request():
+            try:
+                start = time.time()
+                resp = self._make_request(method, endpoint, data=data, 
+                                        follow_redirects=False)
+                latency = (time.time() - start) * 1000  # ms
+                latencies.append(latency)
+                
+                if resp.status_code < 400:
+                    return True
+                else:
+                    return False
+            except Exception:
+                return False
+        
+        # Execute concurrent requests
+        start_total = time.time()
+        
+        with ThreadPoolExecutor(max_workers=concurrent_users) as executor:
+            futures = [executor.submit(make_single_request) for _ in range(total_requests)]
+            
+            for future in as_completed(futures):
+                if future.result():
+                    successes += 1
+                else:
+                    errors += 1
+        
+        total_duration = (time.time() - start_total) * 1000  # ms
+        
+        # Calculate percentiles
+        if latencies:
+            latencies.sort()
+            p50 = statistics.median(latencies)
+            p95 = latencies[int(len(latencies) * 0.95)] if len(latencies) > 1 else latencies[0]
+            p99 = latencies[int(len(latencies) * 0.99)] if len(latencies) > 1 else latencies[0]
+            min_lat = min(latencies)
+            max_lat = max(latencies)
+        else:
+            p50 = p95 = p99 = min_lat = max_lat = 0
+        
+        error_rate = (errors / total_requests * 100) if total_requests > 0 else 0
+        success_rate = (successes / total_requests * 100) if total_requests > 0 else 0
+        
+        # Generate metrics
+        result.load_metrics = {
+            "endpoint": endpoint,
+            "method": method,
+            "total_requests": total_requests,
+            "concurrent_users": concurrent_users,
+            "successes": successes,
+            "errors": errors,
+            "success_rate": success_rate,
+            "error_rate": error_rate,
+            "total_duration_ms": total_duration,
+            "latencies": {
+                "min_ms": min_lat,
+                "p50_ms": p50,
+                "p95_ms": p95,
+                "p99_ms": p99,
+                "max_ms": max_lat,
+            }
+        }
+        
+        # Determine pass/fail based on thresholds
+        max_error_rate = step.get("thresholds", {}).get("max_error_rate", 5.0)
+        max_p95 = step.get("thresholds", {}).get("max_p95_ms", 1000)
+        
+        if error_rate > max_error_rate:
+            result.status = "FAIL"
+            result.message = f"Error rate {error_rate:.1f}% exceeds threshold {max_error_rate}%"
+        elif p95 > max_p95:
+            result.status = "FAIL"
+            result.message = f"P95 latency {p95:.0f}ms exceeds threshold {max_p95}ms"
+        else:
+            result.status = "PASS"
+            result.message = (
+                f"Load test passed: {successes}/{total_requests} requests successful, "
+                f"P95={p95:.0f}ms, P99={p99:.0f}ms, "
+                f"error_rate={error_rate:.1f}% ✓"
+            )
 
     def _try_parse_json(self, response: requests.Response):
         """Tente de parser la réponse en JSON."""

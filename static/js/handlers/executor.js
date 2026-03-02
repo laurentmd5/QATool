@@ -38,10 +38,21 @@ function addStepRow(r, idx) {
   const tr = document.createElement('tr');
   tr.className = 'step-row';
   tr.style.animationDelay = (idx * 0.05) + 's';
+  
+  // Build HTML for load metrics if present
+  let loadMetricsHtml = '';
+  if (r.load_metrics) {
+    const lm = r.load_metrics;
+    loadMetricsHtml = `<div style="font-size:10px;color:var(--text-muted);margin-top:6px;padding:6px;background:rgba(59,130,246,0.1);border-radius:3px;font-family:var(--mono)">
+      <div>Load: ${lm.total_requests} reqs, ${lm.concurrent_users} users</div>
+      <div>Success: ${(lm.success_rate||0).toFixed(1)}% | P95: ${(lm.latencies?.p95_ms||0).toFixed(0)}ms</div>
+    </div>`;
+  }
+  
   tr.innerHTML = `
     <td style="font-family:var(--mono);font-size:11px;color:var(--text-muted)">${r.step||idx}</td>
     <td><span class="action-tag">${r.action||''}</span></td>
-    <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.description||'')}</td>
+    <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escHtml(r.description||'')}${loadMetricsHtml}</td>
     <td><span class="badge ${r.status||'SKIP'}">${r.status||'SKIP'}</span></td>
     <td style="font-size:11px;color:var(--text-dim);max-width:220px;overflow:hidden;text-overflow:ellipsis">${escHtml(r.message||'')}</td>
     <td><span class="ms-tag">${r.duration_ms||0}</span></td>`;

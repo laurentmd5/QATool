@@ -51,3 +51,18 @@
   inset: 0;
   background: linear-gradient(transparent, rgba(255,255,255,0.05));
 }
+
+/* ─── RESPONSIVE FOR LARGE SCREENS ─────────────────────────────────────── */
+@media (min-width: 1441px) {
+  .exec-btn {
+    padding: 12px 14px;
+    font-size: 13px;
+  }
+}
+
+@media (min-width: 1921px) {
+  .exec-btn {
+    padding: 13px 16px;
+    font-size: 14px;
+  }
+}

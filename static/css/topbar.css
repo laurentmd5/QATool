@@ -138,3 +138,91 @@
   0%,100%{opacity:1} 
   50%{opacity:0.2} 
 }
+
+/* ─── RESPONSIVE TOPBAR ────────────────────────────────────────────────── */
+
+/* Mobile: < 768px */
+@media (max-width: 767px) {
+  .topbar {
+    padding: 0 12px;
+    gap: 12px;
+  }
+  
+  .logo {
+    gap: 8px;
+  }
+  
+  .logo-icon {
+    width: 24px;
+    height: 24px;
+    font-size: 12px;
+  }
+  
+  .logo-text {
+    font-size: 12px;
+  }
+  
+  .logo-sub {
+    display: none;
+  }
+  
+  .topbar-sep {
+    display: none;
+  }
+  
+  .topbar-right {
+    gap: 8px;
+  }
+  
+  .version-tag {
+    display: none;
+  }
+  
+  .status-pill {
+    padding: 4px 8px;
+    font-size: 9px;
+  }
+}
+
+/* Tablet: 768px - 1024px */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .topbar {
+    padding: 0 16px;
+    gap: 12px;
+  }
+  
+  .version-tag {
+    font-size: 9px;
+  }
+}
+
+/* Large Desktop: >= 1441px */
+@media (min-width: 1441px) {
+  .topbar {
+    padding: 0 28px;
+    gap: 18px;
+  }
+  
+  .logo-icon {
+    width: 32px;
+    height: 32px;
+    font-size: 16px;
+  }
+  
+  .logo-text {
+    font-size: 14px;
+  }
+  
+  .logo-sub {
+    font-size: 11px;
+  }
+  
+  .status-pill {
+    padding: 5px 12px;
+    font-size: 11px;
+  }
+  
+  .version-tag {
+    font-size: 11px;
+  }
+}

@@ -26,6 +26,7 @@ Les actions disponibles sont :
 - CHECK_HEADER : Vérifier un header HTTP
 - CHECK_REDIRECT : Vérifier qu'une redirection se produit
 - ASSERT_NOT_CONTAINS : Vérifier que la réponse ne contient PAS un texte
+- LOAD_TEST : Test de charge — envoyer N requêtes concurrentes pour tester la performance
 
 Format de réponse STRICT (JSON uniquement, sans markdown) :
 {
@@ -52,6 +53,13 @@ Pour POST/PUT, inclure un champ "data" avec les données à envoyer.
 Pour CHECK_CONTENT, inclure un champ "text" avec le texte à rechercher.
 Pour CHECK_JSON_KEY, inclure un champ "key" avec la clé à vérifier.
 Pour CHECK_HEADER, inclure les champs "header_name" et "header_value".
+Pour LOAD_TEST, inclure les champs :
+  - "endpoint": L'endpoint à tester
+  - "method": GET, POST, etc. (défaut: GET)
+  - "concurrent_users": Nombre d'utilisateurs concurrents (défaut: 10, max: 100)
+  - "total_requests": Nombre total de requêtes (défaut: 50)
+  - "data": Données facultatives pour POST/PUT
+  - "thresholds": Seuils optionnels {"max_error_rate": 5.0, "max_p95_ms": 1000}
 
 Sois précis, pratique et génère des tests complets qui couvrent les cas nominaux et d'erreur."""
 

@@ -21,6 +21,17 @@ from core.reporter import Reporter
 from core.notifier import Notifier
 from core.fix_advisor import FixAdvisor
 
+try:
+    from core.history_db import HistoryDB
+except ImportError:
+    HistoryDB = None
+
+try:
+    from core.auth_manager import AuthManager, AuthConfig
+except ImportError:
+    AuthManager = None
+    AuthConfig = None
+
 # Rich optionnel
 try:
     from rich.console import Console
@@ -140,6 +151,14 @@ class CLIv2:
     def run(self, args):
         self.print_banner()
 
+        # Handle special commands first
+        mode = getattr(args, "mode", "standard")
+        
+        # History command
+        if mode == "history":
+            self.show_history(args)
+            return
+
         # Résoudre les valeurs manquantes
         base_url = getattr(args, "url", None) or self.ask("🌐 URL de l'application", "http://localhost:5000")
         api_key  = (
@@ -147,29 +166,31 @@ class CLIv2:
             or os.environ.get("GEMINI_API_KEY", "")
             or self.ask("🔑 Clé API Gemini", password=True)
         )
-        mode = getattr(args, "mode", "standard")
         output_path = getattr(args, "output", None)
         reset_baseline = getattr(args, "reset_baseline", False)
 
         # Vérification de connectivité
         self._check_connectivity(base_url)
 
+        # Auth configuration
+        auth_config = self._resolve_auth_config(base_url, api_key)
+
         # Boucle interactive (si pas de scénario passé en argument)
         scenario_arg = getattr(args, "scenario", None)
 
         while True:
             if mode == "security":
-                self._run_security(base_url, api_key, output_path)
+                self._run_security(base_url, api_key, output_path, auth_config)
             elif mode == "sentinel":
                 scenario = scenario_arg or self._ask_scenario(mode)
                 if scenario.lower() in ("quit", "exit", "q"):
                     break
-                self._run_sentinel(base_url, api_key, scenario, output_path, reset_baseline)
+                self._run_sentinel(base_url, api_key, scenario, output_path, reset_baseline, auth_config)
             else:
                 scenario = scenario_arg or self._ask_scenario(mode)
                 if scenario.lower() in ("quit", "exit", "q"):
                     break
-                self._run_standard(base_url, api_key, scenario, output_path)
+                self._run_standard(base_url, api_key, scenario, output_path, auth_config)
 
             # Si tout vient des args, on ne boucle pas
             if scenario_arg or mode == "security":
@@ -184,7 +205,8 @@ class CLIv2:
 
     # ── Mode Standard ──────────────────────────────────────────────────────────
 
-    def _run_standard(self, base_url: str, api_key: str, scenario: str, output_path: str = None):
+    def _run_standard(self, base_url: str, api_key: str, scenario: str, output_path: str = None, 
+                      auth_config: dict = None):
         self.section("Tests QA — Mode Standard")
 
         # 1. Générer le plan
@@ -199,7 +221,7 @@ class CLIv2:
             return
 
         # 2. Exécuter
-        executor = TestExecutor(base_url)
+        executor = TestExecutor(base_url, auth_config=auth_config)
         all_results = []
 
         if HAS_RICH:
@@ -239,13 +261,32 @@ class CLIv2:
         except Exception:
             pass
 
-        # 5. Rapport
+        # 5. Save to history
+        if HistoryDB:
+            try:
+                db = HistoryDB()
+                passed = sum(1 for r in all_results if r.get("status") == "PASS")
+                total = len(all_results)
+                summary = {
+                    "total": total,
+                    "passed": passed,
+                    "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
+                    "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+                    "success_rate": (passed / total * 100) if total > 0 else 0,
+                }
+                db.save_run("TESTS", base_url, scenario[:100], 0, summary)
+                db.close()
+            except Exception:
+                pass  # Ignore history failures
+
+        # 6. Rapport
         self._save_output(output_path, "standard", test_plan, all_results, base_url,
                           ai_analysis=ai_analysis)
 
     # ── Mode Security ─────────────────────────────────────────────────────────
 
-    def _run_security(self, base_url: str, api_key: str, output_path: str = None):
+    def _run_security(self, base_url: str, api_key: str, output_path: str = None, 
+                      auth_config: dict = None):
         self.section("Audit de Sécurité OWASP")
 
         app_desc = self.ask("📋 Description de l'application (optionnel)", default="")
@@ -352,7 +393,8 @@ class CLIv2:
     # ── Mode Sentinel ─────────────────────────────────────────────────────────
 
     def _run_sentinel(self, base_url: str, api_key: str, scenario: str,
-                      output_path: str = None, reset_baseline: bool = False):
+                      output_path: str = None, reset_baseline: bool = False, 
+                      auth_config: dict = None):
         self.section("Mode Sentinelle — Surveillance")
 
         sentinel = SentinelRunner(base_url)
@@ -779,14 +821,142 @@ class CLIv2:
             return Prompt.ask(f"\n{prompt}")
         return input(f"\n{prompt}: ").strip()
 
-    def _save_output(self, output_path: str, mode: str,
-                     test_plan: dict, results: list, base_url: str, **kwargs):
-        """Sauvegarde le rapport si --output est spécifié, sinon dans qa_reports/."""
-        if not output_path:
-            # Sauvegarde automatique dans qa_reports/
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            os.makedirs("qa_reports", exist_ok=True)
-            output_path = f"qa_reports/{mode}_{ts}.html"
+    def _resolve_auth_config(self, base_url: str, api_key: str = None) -> dict:
+        """Resolve auth configuration from config file or interactive prompt."""
+        try:
+            import yaml
+            with open("qa_gemini.yml", "r", encoding="utf-8") as f:
+                cfg = yaml.safe_load(f) or {}
+        except Exception:
+            cfg = self._parse_yaml_simple()
+        
+        auth_cfg = cfg.get("auth", {})
+        
+        if auth_cfg.get("type") not in (None, "none"):
+            return auth_cfg
+        
+        # Interactive auth config if requested
+        if self.confirm("\n🔐 Configurer l'authentification ?", default=False):
+            return self._ask_auth_config_interactive()
+        
+        return {}
+
+    def _ask_auth_config_interactive(self) -> dict:
+        """Ask user for auth configuration interactively."""
+        if not HAS_RICH:
+            return {}
+        
+        auth_type = Prompt.ask(
+            "\n🔐 Type d'auth", 
+            choices=["none", "jwt", "session", "api_key", "basic"],
+            default="none"
+        )
+        
+        if auth_type == "none":
+            return {}
+        
+        config = {"type": auth_type}
+        
+        if auth_type == "jwt":
+            config["login_endpoint"] = Prompt.ask("Login endpoint", default="/api/auth/login")
+            config["method"] = "POST"
+            config["credentials"] = {
+                "email": Prompt.ask("Email"),
+                "password": Prompt.ask("Password", password=True),
+            }
+            config["token_path"] = Prompt.ask("Token path in response", default="token")
+            config["header_name"] = "Authorization"
+            config["header_prefix"] = "Bearer"
+        
+        elif auth_type == "api_key":
+            config["api_key"] = Prompt.ask("API Key", password=True)
+            config["api_key_param"] = Prompt.ask("Param name (header or query)", default="X-Api-Key")
+        
+        elif auth_type == "basic":
+            config["credentials"] = {
+                "username": Prompt.ask("Username"),
+                "password": Prompt.ask("Password", password=True),
+            }
+        
+        return config
+
+    def show_history(self, args):
+        """Display run history."""
+        if not HistoryDB:
+            self.log("❌ HistoryDB not available", style="red")
+            return
+        
+        db = HistoryDB()
+        
+        try:
+            base_url = getattr(args, "url", None) or self.ask("🌐 URL de l'application", "http://localhost:5000")
+            mode = getattr(args, "mode", "TESTS").upper()
+            days = getattr(args, "days", 30)
+            export_path = getattr(args, "export", None)
+            
+            history = db.get_history(base_url, mode, limit=100)
+            
+            if not history:
+                self.log(f"Aucun historique pour {base_url} en mode {mode}", style="yellow")
+                return
+            
+            if HAS_RICH:
+                table = Table(title=f"📊 Historique — {mode}")
+                table.add_column("Date", style="cyan")
+                table.add_column("Passed", style="green")
+                table.add_column("Failed", style="red")
+                table.add_column("Success %", style="blue")
+                table.add_column("Duration", style="magenta")
+                
+                for run in history[:20]:  # Last 20
+                    date_str = run.get("run_at", "")[:19]  # YYYY-MM-DD HH:MM:SS
+                    passed = run.get("passed", 0)
+                    failed = run.get("failed", 0)
+                    rate = run.get("success_rate", 0)
+                    duration = run.get("duration_s", 0)
+                    
+                    table.add_row(
+                        date_str,
+                        str(passed),
+                        str(failed),
+                        f"{rate:.1f}%",
+                        f"{duration:.1f}s"
+                    )
+                
+                self.print("\n")
+                self.console.print(table)
+            else:
+                print(f"\n📊 Historique — {mode}")
+                print(f"{'Date':<20} {'Passed':<8} {'Failed':<8} {'Success %':<12} {'Duration':<10}")
+                print("─" * 60)
+                for run in history[:20]:
+                    date_str = run.get("run_at", "")[:19]
+                    passed = run.get("passed", 0)
+                    failed = run.get("failed", 0)
+                    rate = run.get("success_rate", 0)
+                    duration = run.get("duration_s", 0)
+                    print(f"{date_str:<20} {passed:<8} {failed:<8} {rate:>10.1f}% {duration:>8.1f}s")
+            
+            # Export optionnel
+            if export_path:
+                import json
+                with open(export_path, "w") as f:
+                    json.dump(history, f, indent=2)
+                self.log(f"✅ Exported to {export_path}", style="green")
+        
+        finally:
+            db.close()
+
+    # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _check_connectivity(self, base_url: str):
+        executor = TestExecutor(base_url)
+        self.log(f"Vérification de {base_url}...", style="dim")
+        ok, msg = executor.check_connectivity()
+        if ok:
+            self.log(f"✅ {msg}", style="green")
+        else:
+            self.log(f"⚠️  {msg} (l'application n'est peut-être pas démarrée)", style="yellow")
 
         try:
             saved = self.reporter.auto_save(mode, output_path, test_plan, results, base_url, **kwargs)

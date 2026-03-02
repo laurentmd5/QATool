@@ -21,10 +21,18 @@ from core.security_auditor import SecurityAuditor, SecurityAuditorV2
 from core.notifier import Notifier
 from core.fix_advisor import FixAdvisor
 
+try:
+    from core.history_db import HistoryDB
+except ImportError:
+    HistoryDB = None
+
 STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 
 app = Flask(__name__, static_folder=STATIC_DIR)
 app.config["SECRET_KEY"] = os.urandom(16)
+
+# Global HistoryDB instance (initialized in launch_web)
+history_db = None
 
 
 def sse_event(data: dict) -> str:
@@ -79,6 +87,21 @@ def run_standard():
 
             passed = sum(1 for r in all_results if r.get("status") == "PASS")
             total = len(all_results)
+
+            # Save to history
+            if history_db:
+                try:
+                    duration_s = test_plan.get("duration_ms", 0) / 1000
+                    summary = {
+                        "total": total,
+                        "passed": passed,
+                        "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
+                        "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+                        "success_rate": (passed / total * 100) if total > 0 else 0,
+                    }
+                    history_db.save_run("TESTS", base_url, scenario[:100], duration_s, summary)
+                except Exception:
+                    pass  # Ignore history failures
 
             yield sse_event({
                 "type": "done",
@@ -150,6 +173,26 @@ def run_security():
 
             score = auditor.calculate_score(all_results)
             vulns = [r for r in all_results if r.get("status") == "VULN"]
+
+            # Save to history
+            if history_db:
+                try:
+                    summary = {
+                        "total": len(all_results),
+                        "passed": len([r for r in all_results if r.get("status") == "PASS"]),
+                        "vulnerabilities": len(vulns),
+                        "success_rate": 100.0 if not vulns else (1 - len(vulns) / len(all_results)) * 100,
+                    }
+                    security_score = {
+                        "score": score.get("score", 0),
+                        "grade": score.get("grade", "F"),
+                        "vulnerabilities": len(vulns),
+                        "critical_count": len([v for v in vulns if v.get("severity") == "CRITICAL"]),
+                        "high_count": len([v for v in vulns if v.get("severity") == "HIGH"]),
+                    }
+                    history_db.save_run("SECURITY", base_url, app_desc[:100], 0, summary, security_score)
+                except Exception:
+                    pass  # Ignore history failures
 
             # Générer les fixes (optionnel)
             fixes = []
@@ -245,6 +288,26 @@ def run_security_v2():
             }
             
             vulns = [r for r in all_results_dict if r.get("status") == "VULN"]
+
+            # Save to history
+            if history_db:
+                try:
+                    summary = {
+                        "total": len(all_results),
+                        "passed": len([r for r in all_results if r.get("status") == "PASS"]),
+                        "vulnerabilities": len(vulns),
+                        "success_rate": 100.0 if not vulns else (1 - len(vulns) / len(all_results)) * 100,
+                    }
+                    security_score = {
+                        "score": adapted_score.get("score", 0),
+                        "grade": adapted_score.get("grade", "F"),
+                        "vulnerabilities": len(vulns),
+                        "critical_count": adapted_score.get("by_severity", {}).get("CRITICAL", 0),
+                        "high_count": adapted_score.get("by_severity", {}).get("HIGH", 0),
+                    }
+                    history_db.save_run("SECURITY", base_url, "OWASP V2 Real Tests", 0, summary, security_score)
+                except Exception:
+                    pass  # Ignore history failures
 
             # Note: Fixes optionnels (pas implémentés pour V2 pour le moment)
 
@@ -423,6 +486,27 @@ def run_sentinel():
                 except Exception:
                     pass  # Notifications optionnels
 
+            # Save to history
+            if history_db:
+                try:
+                    summary = {
+                        "total": len(all_results),
+                        "passed": passed,
+                        "failed": sum(1 for r in all_results if r.get("status") in ("FAIL", "ERROR")),
+                        "regressions": len(reg_list),
+                        "success_rate": (passed / len(all_results) * 100) if all_results else 0,
+                    }
+                    sentinel_metrics = {
+                        "health_status": health,
+                        "regressions": len(reg_list),
+                        "critical_reg": reg_critical,
+                        "warning_reg": reg_warn,
+                    }
+                    history_db.save_run("SENTINEL", base_url, "Sentinel baseline", 0, summary, 
+                                       regressions=reg_list)
+                except Exception:
+                    pass  # Ignore history failures
+
             yield sse_event({
                 "type": "done",
                 "regressions": reg_list,
@@ -466,9 +550,66 @@ def baseline_delete():
     return jsonify({"ok": True})
 
 
+# ─── HISTORY API ──────────────────────────────────────────────────────────────
+@app.route("/history")
+def get_history():
+    """Get run history for a specific app and mode."""
+    if not history_db:
+        return jsonify({"error": "History database not available"}), 503
+    
+    base_url = request.args.get("url", "").strip()
+    mode = request.args.get("mode", "TESTS").strip()
+    limit = int(request.args.get("limit", 30))
+    
+    if not base_url:
+        return jsonify({"error": "url parameter required"}), 400
+    
+    history = history_db.get_history(base_url, mode, limit)
+    return jsonify({"data": history})
+
+
+@app.route("/history/trend")
+def get_history_trend():
+    """Get trend data for a specific metric over time."""
+    if not history_db:
+        return jsonify({"error": "History database not available"}), 503
+    
+    base_url = request.args.get("url", "").strip()
+    mode = request.args.get("mode", "TESTS").strip()
+    metric = request.args.get("metric", "success_rate").strip()
+    days = int(request.args.get("days", 30))
+    
+    if not base_url:
+        return jsonify({"error": "url parameter required"}), 400
+    
+    trend = history_db.get_trend(base_url, mode, metric, days)
+    return jsonify({"data": trend})
+
+
+@app.route("/history/stats")
+def get_history_stats():
+    """Get summary statistics for a specific app."""
+    if not history_db:
+        return jsonify({"error": "History database not available"}), 503
+    
+    base_url = request.args.get("url", "").strip()
+    
+    if not base_url:
+        return jsonify({"error": "url parameter required"}), 400
+    
+    stats = history_db.get_stats(base_url)
+    return jsonify(stats)
+
+
 # ─── LAUNCH ───────────────────────────────────────────────────────────────────
 def launch_web(port: int = 7777, open_browser: bool = True):
     """Lance le serveur web et ouvre le navigateur."""
+    global history_db
+    
+    # Initialize history database
+    if HistoryDB:
+        history_db = HistoryDB()
+    
     print(f"\n{'='*55}")
     print(f"  🤖 QA Gemini Tool — Mission Control")
     print(f"  Dashboard : http://localhost:{port}")
@@ -482,13 +623,18 @@ def launch_web(port: int = 7777, open_browser: bool = True):
             webbrowser.open(f"http://localhost:{port}")
         threading.Thread(target=_open, daemon=True).start()
 
-    app.run(
-        host="127.0.0.1",
-        port=port,
-        debug=False,
-        threaded=True,
-        use_reloader=False,
-    )
+    try:
+        app.run(
+            host="127.0.0.1",
+            port=port,
+            debug=False,
+            threaded=True,
+            use_reloader=False,
+        )
+    finally:
+        # Cleanup
+        if history_db:
+            history_db.close()
 
 
 if __name__ == "__main__":

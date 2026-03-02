@@ -14,6 +14,7 @@
 
   <!-- ─── TOPBAR ─── -->
   <header class="topbar">
+    <button class="sidebar-toggle" onclick="toggleSidebar()" title="Menu">☰</button>
     <div class="logo">
       <div class="logo-icon">⚡</div>
       <div>
@@ -143,6 +144,29 @@
       </button>
     </div>
 
+    <!-- AUTH SECTION -->
+    <div class="sidebar-section" style="border-top:1px solid var(--border);margin-top:12px;padding-top:12px">
+      <details style="cursor:pointer">
+        <summary class="sidebar-label" style="margin:0;user-select:none">🔐 Authentification</summary>
+        <div style="padding:8px 0;font-size:12px">
+          <div class="input-wrap">
+            <label>Type d'auth</label>
+            <select id="authType" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:4px;font-size:11px">
+              <option value="none">Aucune</option>
+              <option value="jwt">JWT</option>
+              <option value="api_key">API Key</option>
+              <option value="basic">Basic Auth</option>
+              <option value="session">Session</option>
+            </select>
+          </div>
+          <div id="authFields" style="display:none;margin-top:8px" class="auth-input-wrap"></div>
+          <button onclick="saveAuthConfig()" style="width:100%;margin-top:8px;padding:6px;background:#3b82f6;color:white;border:none;border-radius:4px;cursor:pointer;font-size:11px">
+            Sauvegarder Auth
+          </button>
+        </div>
+      </details>
+    </div>
+
   </aside>
 
   <!-- ─── MAIN PANEL ─── -->
@@ -153,6 +177,9 @@
       <div class="result-tab active" onclick="switchResultTab('overview')" id="rtab-overview">Vue d'ensemble</div>
       <div class="result-tab" onclick="switchResultTab('steps')" id="rtab-steps">
         Étapes <span class="tab-badge ok" id="badge-steps">–</span>
+      </div>
+      <div class="result-tab" onclick="switchResultTab('trends')" id="rtab-trends">
+        📈 Tendances
       </div>
       <div class="result-tab" onclick="switchResultTab('regressions')" id="rtab-regressions" style="display:none">
         Régressions <span class="tab-badge reg" id="badge-regressions">–</span>
@@ -211,6 +238,64 @@
             </thead>
             <tbody id="stepsBody"></tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- TRENDS -->
+      <div class="tab-panel" id="panel-trends">
+        <div style="padding:14px">
+          <div style="font-family:var(--mono);font-size:10px;color:var(--purple);margin-bottom:12px;">HISTORIQUE &amp; TENDANCES</div>
+          
+          <!-- Trend Controls -->
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px">
+            <div>
+              <label style="font-size:10px;color:var(--text-muted)">Mode</label>
+              <select id="trendMode" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:4px;font-size:11px" onchange="loadTrendData()">
+                <option value="TESTS">TESTS</option>
+                <option value="SECURITY">SÉCURITÉ</option>
+                <option value="SENTINEL">SENTINELLE</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:10px;color:var(--text-muted)">Métrique</label>
+              <select id="trendMetric" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:4px;font-size:11px" onchange="loadTrendData()">
+                <option value="success_rate">Taux de succès %</option>
+                <option value="passed">Tests réussis</option>
+                <option value="failed">Tests échoués</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:flex-end">
+              <button onclick="loadTrendData()" style="width:100%;padding:6px;background:#3b82f6;color:white;border:none;border-radius:4px;cursor:pointer;font-size:11px">
+                Charger
+              </button>
+            </div>
+          </div>
+          
+          <!-- Trend Chart Container -->
+          <div style="background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;padding:12px;margin-bottom:12px;min-height:300px;display:flex;align-items:center;justify-content:center">
+            <canvas id="trendChart" style="width:100%;max-width:100%;"></canvas>
+          </div>
+          
+          <!-- Mini Stats -->
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:12px" id="trendStats"></div>
+          
+          <!-- History Table -->
+          <div class="table-wrap" id="historyTableWrap">
+            <table style="width:100%;font-size:11px;border-collapse:collapse">
+              <thead>
+                <tr style="border-bottom:1px solid var(--border)">
+                  <th style="text-align:left;padding:8px;font-weight:500">Date</th>
+                  <th style="text-align:right;padding:8px">Réussis</th>
+                  <th style="text-align:right;padding:8px">Échoués</th>
+                  <th style="text-align:right;padding:8px">Taux %</th>
+                  <th style="text-align:right;padding:8px">Durée</th>
+                </tr>
+              </thead>
+              <tbody id="historyTbody">
+                <tr><td colspan="5" style="padding:12px;text-align:center;color:var(--text-muted)">Aucunes données</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
