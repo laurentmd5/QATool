@@ -1,0 +1,27 @@
+{
+  "timestamp": "2026-03-03T00:13:46.271525",
+  "total_passed": 23,
+  "total_failed": 11,
+  "results": {
+    "test_all_flows.py": {
+      "passed": 8,
+      "failed": 0,
+      "return_code": 0
+    },
+    "test_comprehensive_simplified.py": {
+      "passed": 0,
+      "failed": 0,
+      "return_code": 1
+    },
+    "test_e2e_realistic.py": {
+      "passed": 15,
+      "failed": 0,
+      "return_code": 0
+    },
+    "test_regression.py": {
+      "passed": 0,
+      "failed": 11,
+      "return_code": 1
+    }
+  }
+}

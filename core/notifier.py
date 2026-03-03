@@ -354,6 +354,41 @@ Consultez le rapport complet pour plus de détails.
         subject = f"🔴 Alerte Sentinelle — {len(critical)} régressions CRITICAL détectées"
         return self._send(subject, body, html=False)
 
+    def notify_degradation(self, base_url: str, degradation: dict) -> bool:
+        """Alerte en cas de dégradation de score/métrique détectée."""
+        if not degradation.get('degraded'):
+            return True
+        
+        metric = degradation.get('metric', 'unknown')
+        prev = degradation.get('previous_avg', 0)
+        curr = degradation.get('current_avg', 0)
+        pct = degradation.get('degradation_pct', 0)
+        days = degradation.get('days', 7)
+        
+        body = f"""
+⚠️  Dégradation détectée — Alerte de qualité
+
+URL: {base_url}
+Métrique: {metric}
+Période: {days} derniers jours
+
+DÉTAIL:
+  • Valeur précédente: {prev}
+  • Valeur actuelle: {curr}
+  • Dégradation: {pct}%
+
+RECOMMANDATIONS:
+  1. Consultez la tendance dans le dashboard
+  2. Vérifiez les derniers tests exécutés
+  3. Analysez les changements de code récents
+  4. Envisagez une analyse de régression
+
+Généré le: {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}
+"""
+        
+        subject = f"⚠️  Alerte dégradation — {metric} a baissé de {pct}%"
+        return self._send(subject, body, html=False)
+
 
 # ── Orchestrateur Notifier ─────────────────────────────────────────────────
 
@@ -499,5 +534,38 @@ class Notifier:
                     results["sent_to"].append("email")
             except Exception as e:
                 print(f"⚠️  Email notify failed: {e}")
+
+        return results
+    def notify_degradation(self, base_url: str, degradation: dict) -> dict:
+        """
+        Notifie une dégradation de métrique détectée via tous les canaux.
+        
+        Args:
+            base_url: URL cible
+            degradation: dict retourné par history_db.analyze_degradation()
+        
+        Returns:
+            dict: {slack, discord, email, sent_to}
+        """
+        if not degradation.get('degraded'):
+            return {"slack": False, "discord": False, "email": False, "sent_to": []}
+        
+        results = {
+            "slack": False,
+            "discord": False,
+            "email": False,
+            "sent_to": []
+        }
+
+        # Note: Slack et Discord ne supportent pas notify_degradation() pour l'instant
+        # Seul Email implémente cette alerte
+        
+        if self._email:
+            try:
+                if self._email.notify_degradation(base_url, degradation):
+                    results["email"] = True
+                    results["sent_to"].append("email")
+            except Exception as e:
+                print(f"⚠️  Email degradation notify failed: {e}")
 
         return results

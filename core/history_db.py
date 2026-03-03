@@ -135,6 +135,28 @@ class HistoryDB:
                 )
             ''')
             
+            # TABLE load_test_metrics (métriques de test de charge)
+            cursor.execute('''
+                CREATE TABLE IF NOT EXISTS load_test_metrics (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id INTEGER NOT NULL,
+                    endpoint TEXT,
+                    method TEXT,
+                    concurrent_users INTEGER,
+                    total_requests INTEGER,
+                    successes INTEGER,
+                    errors INTEGER,
+                    success_rate REAL,
+                    error_rate REAL,
+                    p50_ms REAL,
+                    p95_ms REAL,
+                    p99_ms REAL,
+                    min_ms REAL,
+                    max_ms REAL,
+                    FOREIGN KEY(run_id) REFERENCES runs(id) ON DELETE CASCADE
+                )
+            ''')
+            
             # Index pour accélerer les requêtes
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_runs_url_mode ON runs(base_url, mode, run_at DESC)')
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_runs_date ON runs(run_at DESC)')
@@ -144,7 +166,8 @@ class HistoryDB:
     def save_run(self, mode: str, base_url: str, scenario: str,
                  duration_s: float, summary: dict,
                  security_score: Optional[dict] = None,
-                 regressions: Optional[list] = None) -> int:
+                 regressions: Optional[list] = None,
+                 load_test_metrics: Optional[list] = None) -> int:
         """
         Sauvegarde un run complet.
         
@@ -156,6 +179,7 @@ class HistoryDB:
             summary: {"total": int, "passed": int, "failed": int, "errors": int}
             security_score: optionnel, pour mode security
             regressions: optionnel, pour mode sentinel
+            load_test_metrics: optionnel, list de {endpoint, method, concurrent_users, ...}
         
         Returns:
             int : id du run inséré
@@ -209,6 +233,32 @@ class HistoryDB:
                     (run_id, health_status, regressions, critical_reg, warning_reg)
                     VALUES (?, ?, ?, ?, ?)
                 ''', (run_id, health, len(regressions), critical, warning))
+            
+            if load_test_metrics:
+                for metric in load_test_metrics:
+                    latencies = metric.get("latencies", {})
+                    cursor.execute('''
+                        INSERT INTO load_test_metrics
+                        (run_id, endpoint, method, concurrent_users, total_requests, 
+                         successes, errors, success_rate, error_rate, 
+                         p50_ms, p95_ms, p99_ms, min_ms, max_ms)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ''', (
+                        run_id,
+                        metric.get("endpoint"),
+                        metric.get("method"),
+                        metric.get("concurrent_users"),
+                        metric.get("total_requests"),
+                        metric.get("successes"),
+                        metric.get("errors"),
+                        metric.get("success_rate"),
+                        metric.get("error_rate"),
+                        latencies.get("p50_ms"),
+                        latencies.get("p95_ms"),
+                        latencies.get("p99_ms"),
+                        latencies.get("min_ms"),
+                        latencies.get("max_ms")
+                    ))
             
             self.connection.commit()
             return run_id
@@ -349,6 +399,24 @@ class HistoryDB:
                     WHERE r.base_url = ? AND r.mode = ? AND r.run_at >= ?
                     ORDER BY r.run_at ASC
                 '''
+            elif metric == "p95_ms":
+                query = '''
+                    SELECT r.run_at, AVG(lt.p95_ms) as value
+                    FROM runs r
+                    JOIN load_test_metrics lt ON r.id = lt.run_id
+                    WHERE r.base_url = ? AND r.mode = ? AND r.run_at >= ?
+                    GROUP BY DATE(r.run_at)
+                    ORDER BY r.run_at ASC
+                '''
+            elif metric == "error_rate":
+                query = '''
+                    SELECT r.run_at, AVG(lt.error_rate) as value
+                    FROM runs r
+                    JOIN load_test_metrics lt ON r.id = lt.run_id
+                    WHERE r.base_url = ? AND r.mode = ? AND r.run_at >= ?
+                    GROUP BY DATE(r.run_at)
+                    ORDER BY r.run_at ASC
+                '''
             else:
                 return []
             
@@ -437,6 +505,80 @@ class HistoryDB:
                 "by_mode": by_mode,
                 "avg_security_score": round(avg_sec_score, 1),
                 "security_trend": trend,
+            }
+    
+    def analyze_degradation(self, base_url: str, mode: str = "standard",
+                           metric: str = "success_rate", days: int = 7,
+                           threshold: float = 10.0) -> dict:
+        """
+        Détecte si une métrique s'est dégradée.
+        
+        Args:
+            base_url: URL cible
+            mode: "standard" | "security" | "sentinel"
+            metric: "success_rate" | "score" | "p95_ms" | etc.
+            days: Période d'analyse (défaut 7)
+            threshold: Seuil de dégradation en % (défaut 10%)
+        
+        Returns:
+            {
+                'degraded': bool,
+                'metric': metric_name,
+                'previous_avg': float,
+                'current_avg': float,
+                'degradation_pct': float,
+                'days': int,
+                'message': str
+            }
+        """
+        with self._lock:
+            cursor = self.connection.cursor()
+            
+            cutoff_date = (datetime.now() - timedelta(days=days)).isoformat()
+            
+            # Get trend data
+            trend = self.get_trend(base_url, mode, metric, days)
+            
+            if len(trend) < 2:
+                return {
+                    'degraded': False,
+                    'metric': metric,
+                    'previous_avg': None,
+                    'current_avg': None,
+                    'degradation_pct': 0,
+                    'days': days,
+                    'message': f'Données insuffisantes pour analyser {metric} ({len(trend)} points)'
+                }
+            
+            # Split trend into two periods: first half vs second half
+            midpoint = len(trend) // 2
+            first_period = [d['value'] for d in trend[:midpoint]]
+            second_period = [d['value'] for d in trend[midpoint:]]
+            
+            previous_avg = sum(first_period) / len(first_period) if first_period else 0
+            current_avg = sum(second_period) / len(second_period) if second_period else 0
+            
+            # Calculate degradation percentage
+            if previous_avg > 0:
+                degradation_pct = ((previous_avg - current_avg) / previous_avg) * 100
+            else:
+                degradation_pct = 0
+            
+            is_degraded = degradation_pct > threshold
+            
+            return {
+                'degraded': is_degraded,
+                'metric': metric,
+                'previous_avg': round(previous_avg, 2),
+                'current_avg': round(current_avg, 2),
+                'degradation_pct': round(degradation_pct, 1),
+                'days': days,
+                'message': (
+                    f'⚠️  Dégradation détectée sur {metric}: {degradation_pct:.1f}% '
+                    f'({previous_avg:.1f} → {current_avg:.1f})'
+                    if is_degraded
+                    else f'✅ Score stable ({metric}: {current_avg:.1f})'
+                )
             }
     
     def cleanup_old_runs(self, keep_days: int = 90):

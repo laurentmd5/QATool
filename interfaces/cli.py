@@ -173,7 +173,7 @@ class CLIv2:
         self._check_connectivity(base_url)
 
         # Auth configuration
-        auth_config = self._resolve_auth_config(base_url, api_key)
+        auth_config = self._prompt_auth_config()
 
         # Boucle interactive (si pas de scénario passé en argument)
         scenario_arg = getattr(args, "scenario", None)
@@ -203,6 +203,63 @@ class CLIv2:
 
         self.print("\n[cyan]👋 Au revoir ![/cyan]" if HAS_RICH else "\n👋 Au revoir !")
 
+    # ── Configuration Authentification ─────────────────────────────────────────
+
+    def _prompt_auth_config(self) -> dict | None:
+        """Invite l'utilisateur à configurer l'authentification."""
+        if not self.confirm("\n🔐 Avez-vous besoin d'authentification ?"):
+            return None
+        
+        self.log("Configuring authentication...", style="cyan" if HAS_RICH else None)
+        
+        if HAS_RICH:
+            auth_type = self.ask("Quel type d'authentification ?",
+                               choices={"jwt": "JWT (Bearer token)", 
+                                       "session": "Session cookies",
+                                       "api_key": "API Key", 
+                                       "basic": "HTTP Basic Auth"},
+                               show_choices=True)
+        else:
+            auth_type = "jwt"
+            print("Auth type: jwt (default)")
+        
+        config = {"type": auth_type}
+        
+        if auth_type in ("jwt", "session"):
+            config["login_endpoint"] = self.ask("Login endpoint", default="/api/auth/login")
+            config["method"] = self.ask("HTTP method", default="POST")
+            
+            # Credentials
+            if HAS_RICH:
+                email_or_username = self.ask("Email ou username")
+            else:
+                email_or_username = input("Email ou username: ").strip()
+            
+            config["credentials"] = {
+                "email" if "@" in email_or_username else "username": email_or_username,
+                "password": getpass.getpass("Password: ")
+            }
+            
+            config["token_path"] = self.ask("Token path (notation pointée, ex: token, data.access_token)", 
+                                           default="token")
+            config["header_name"] = "Authorization"
+            config["header_prefix"] = "Bearer"
+            
+        elif auth_type == "api_key":
+            config["api_key"] = getpass.getpass("API Key: ")
+            config["header_name"] = self.ask("Header name", default="X-API-Key")
+            
+        elif auth_type == "basic":
+            if HAS_RICH:
+                username = self.ask("Username")
+            else:
+                username = input("Username: ").strip()
+            password = getpass.getpass("Password: ")
+            config["credentials"] = {"username": username, "password": password}
+        
+        self.log("✅ Authentication configured", style="green" if HAS_RICH else None)
+        return config
+
     # ── Mode Standard ──────────────────────────────────────────────────────────
 
     def _run_standard(self, base_url: str, api_key: str, scenario: str, output_path: str = None, 
@@ -222,6 +279,12 @@ class CLIv2:
 
         # 2. Exécuter
         executor = TestExecutor(base_url, auth_config=auth_config)
+        
+        # Afficher statut authentification
+        if auth_config and executor._auth_report:
+            auth_msg = executor._auth_report.get("message", "")
+            self.log(f"✅ {auth_msg}", style="green" if HAS_RICH else None)
+        
         all_results = []
 
         if HAS_RICH:
@@ -274,7 +337,10 @@ class CLIv2:
                     "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
                     "success_rate": (passed / total * 100) if total > 0 else 0,
                 }
-                db.save_run("TESTS", base_url, scenario[:100], 0, summary)
+                # Extract load_test_metrics from LOAD_TEST actions
+                load_test_metrics = [r.get("load_metrics") for r in all_results if r.get("load_metrics")]
+                db.save_run("standard", base_url, scenario[:100], 0, summary,
+                           load_test_metrics=load_test_metrics if load_test_metrics else None)
                 db.close()
             except Exception:
                 pass  # Ignore history failures
@@ -288,6 +354,11 @@ class CLIv2:
     def _run_security(self, base_url: str, api_key: str, output_path: str = None, 
                       auth_config: dict = None):
         self.section("Audit de Sécurité OWASP")
+
+        # Afficher statut authentification si configuré
+        if auth_config:
+            auth_type = auth_config.get("type", "unknown")
+            self.log(f"🔐 Auth configurée: {auth_type}", style="cyan" if HAS_RICH else None)
 
         app_desc = self.ask("📋 Description de l'application (optionnel)", default="")
 
@@ -396,6 +467,11 @@ class CLIv2:
                       output_path: str = None, reset_baseline: bool = False, 
                       auth_config: dict = None):
         self.section("Mode Sentinelle — Surveillance")
+
+        # Afficher statut authentification si configuré
+        if auth_config:
+            auth_type = auth_config.get("type", "unknown").upper()
+            self.log(f"🔐 Auth configurée: {auth_type}", style="cyan" if HAS_RICH else None)
 
         sentinel = SentinelRunner(base_url)
 

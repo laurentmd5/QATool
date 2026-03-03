@@ -351,6 +351,7 @@ class TestExecutor:
         total_requests = step.get("total_requests", 50)
         method = step.get("method", "GET").upper()
         data = step.get("data")
+        ramp_up = step.get("ramp_up", True)  # Progressive load by default
         
         # Validate parameters
         if concurrent_users > 100:
@@ -380,13 +381,42 @@ class TestExecutor:
             except Exception:
                 return False
         
-        # Execute concurrent requests
+        # Execute load test with optional ramp-up
         start_total = time.time()
         
-        with ThreadPoolExecutor(max_workers=concurrent_users) as executor:
-            futures = [executor.submit(make_single_request) for _ in range(total_requests)]
+        if ramp_up and total_requests > 5:
+            # Ramp-up mode: progressive load increase
+            # Divide requests into phases
+            num_phases = min(5, max(2, total_requests // 10))  # 2-5 phases
+            requests_per_phase = total_requests // num_phases
             
-            for future in as_completed(futures):
+            for phase in range(num_phases):
+                # Progressive user count: start low, increase gradually
+                phase_users = max(1, int(concurrent_users * (phase + 1) / num_phases))
+                phase_requests = requests_per_phase if phase < num_phases - 1 else (total_requests - phase * requests_per_phase)
+                
+                with ThreadPoolExecutor(max_workers=phase_users) as executor:
+                    futures = [executor.submit(make_single_request) for _ in range(phase_requests)]
+                    
+                    for future in as_completed(futures):
+                        if future.result():
+                            successes += 1
+                        else:
+                            errors += 1
+                
+                # Small pause between phases (except last) to prevent overwhelming
+                if phase < num_phases - 1:
+                    time.sleep(0.5)
+        else:
+            # Direct mode: all requests at once (original behavior)
+            with ThreadPoolExecutor(max_workers=concurrent_users) as executor:
+                futures = [executor.submit(make_single_request) for _ in range(total_requests)]
+                
+                for future in as_completed(futures):
+                    if future.result():
+                        successes += 1
+                    else:
+                        errors += 1
                 if future.result():
                     successes += 1
                 else:

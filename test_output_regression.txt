@@ -1,0 +1,139 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.3, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\Lenovo\OneDrive\Documents\QATool
+plugins: cov-7.0.0, flask-1.3.0
+collecting ... collected 11 items
+
+test_regression.py::test_cli_help FAILED                                 [  9%]
+test_regression.py::test_config_loading FAILED                           [ 18%]
+test_regression.py::test_test_executor_init FAILED                       [ 27%]
+test_regression.py::test_gemini_agent_init FAILED                        [ 36%]
+test_regression.py::test_web_ui_imports FAILED                           [ 45%]
+test_regression.py::test_report_generation FAILED                        [ 54%]
+test_regression.py::test_sentinel_works FAILED                           [ 63%]
+test_regression.py::test_fix_advisor_works FAILED                        [ 72%]
+test_regression.py::test_security_auditor_works FAILED                   [ 81%]
+test_regression.py::test_backwards_compatibility FAILED                  [ 90%]
+test_regression.py::test_no_breaking_changes FAILED                      [100%]
+
+================================== FAILURES ===================================
+________________________________ test_cli_help ________________________________
+test_regression.py:35: in test_cli_help
+    from interfaces.cli import main
+E   ImportError: cannot import name 'main' from 'interfaces.cli' (C:\Users\Lenovo\OneDrive\Documents\QATool\interfaces\cli.py)
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ CLI - Help Command
+======================================================================
+_____________________________ test_config_loading _____________________________
+test_regression.py:57: in test_config_loading
+    assert hasattr(executor, 'auth_config')
+E   AssertionError: assert False
+E    +  where False = hasattr(<core.test_executor.TestExecutor object at 0x0000029D7555DFD0>, 'auth_config')
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ Config - File Loading
+======================================================================
+___________________________ test_test_executor_init ___________________________
+test_regression.py:70: in test_test_executor_init
+    assert hasattr(executor, '_mode')
+E   AssertionError: assert False
+E    +  where False = hasattr(<core.test_executor.TestExecutor object at 0x0000029D77BF25D0>, '_mode')
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ TestExecutor - Initialization
+======================================================================
+___________________________ test_gemini_agent_init ____________________________
+test_regression.py:101: in test_gemini_agent_init
+    agent = GeminiAgent(model="gemini-2.0-flash", session=mock_session)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: GeminiAgent.__init__() got an unexpected keyword argument 'model'
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ GeminiAgent - Initialization
+======================================================================
+_____________________________ test_web_ui_imports _____________________________
+test_regression.py:119: in test_web_ui_imports
+    from interfaces.web_ui import create_app, run_web_interface
+E   ImportError: cannot import name 'create_app' from 'interfaces.web_ui' (C:\Users\Lenovo\OneDrive\Documents\QATool\interfaces\web_ui.py)
+---------------------------- Captured stdout call -----------------------------
+\n======================================================================\n Web UI - Imports\n======================================================================\n  \u274c FAIL | Web UI imports\n         cannot import name 'create_app' from 'interfaces.web_ui' (C:\\Users\\Lenovo\\OneDrive\\Documents\\QATool\\interfaces\\web_ui.py)
+___________________________ test_report_generation ____________________________
+test_regression.py:143: in test_report_generation
+    reporter = Reporter("http://test.local")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: Reporter() takes no arguments
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ Report Generation
+======================================================================
+_____________________________ test_sentinel_works _____________________________
+test_regression.py:163: in test_sentinel_works
+    from core.sentinel import Sentinel
+E   ImportError: cannot import name 'Sentinel' from 'core.sentinel' (C:\Users\Lenovo\OneDrive\Documents\QATool\core\sentinel.py). Did you mean: 'sentinel'?
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ Sentinel - Regression Detection
+======================================================================
+___________________________ test_fix_advisor_works ____________________________
+test_regression.py:186: in test_fix_advisor_works
+    recommendations = advisor.get_recommendations(failures)
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'FixAdvisor' object has no attribute 'get_recommendations'
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ Fix Advisor - Recommendations
+======================================================================
+_________________________ test_security_auditor_works _________________________
+test_regression.py:202: in test_security_auditor_works
+    assert hasattr(auditor, '_owasp_checks')
+E   AssertionError: assert False
+E    +  where False = hasattr(<core.security_auditor.SecurityAuditor object at 0x0000029D782BC050>, '_owasp_checks')
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ Security Auditor - Checks
+======================================================================
+________________________ test_backwards_compatibility _________________________
+test_regression.py:213: in test_backwards_compatibility
+    assert executor1.auth_config is None
+           ^^^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'TestExecutor' object has no attribute 'auth_config'
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ Backward Compatibility
+======================================================================
+__________________________ test_no_breaking_changes ___________________________
+test_regression.py:235: in test_no_breaking_changes
+    result = TestResult(
+E   TypeError: TestResult.__init__() got an unexpected keyword argument 'name'
+---------------------------- Captured stdout call -----------------------------
+
+======================================================================
+ API Stability
+======================================================================
+=========================== short test summary info ===========================
+FAILED test_regression.py::test_cli_help - ImportError: cannot import name 'm...
+FAILED test_regression.py::test_config_loading - AssertionError: assert False
+FAILED test_regression.py::test_test_executor_init - AssertionError: assert F...
+FAILED test_regression.py::test_gemini_agent_init - TypeError: GeminiAgent.__...
+FAILED test_regression.py::test_web_ui_imports - ImportError: cannot import n...
+FAILED test_regression.py::test_report_generation - TypeError: Reporter() tak...
+FAILED test_regression.py::test_sentinel_works - ImportError: cannot import n...
+FAILED test_regression.py::test_fix_advisor_works - AttributeError: 'FixAdvis...
+FAILED test_regression.py::test_security_auditor_works - AssertionError: asse...
+FAILED test_regression.py::test_backwards_compatibility - AttributeError: 'Te...
+FAILED test_regression.py::test_no_breaking_changes - TypeError: TestResult._...
+============================= 11 failed in 0.89s ==============================
+
+
+=== STDERR ===

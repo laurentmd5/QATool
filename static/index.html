@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/css/main.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
 <body>
 
@@ -251,9 +252,9 @@
             <div>
               <label style="font-size:10px;color:var(--text-muted)">Mode</label>
               <select id="trendMode" style="width:100%;padding:6px;border:1px solid var(--border);border-radius:4px;font-size:11px" onchange="loadTrendData()">
-                <option value="TESTS">TESTS</option>
-                <option value="SECURITY">SÉCURITÉ</option>
-                <option value="SENTINEL">SENTINELLE</option>
+                <option value="standard">Tests Standard</option>
+                <option value="security">Sécurité</option>
+                <option value="sentinel">Sentinelle</option>
               </select>
             </div>
             <div>
@@ -262,6 +263,8 @@
                 <option value="success_rate">Taux de succès %</option>
                 <option value="passed">Tests réussis</option>
                 <option value="failed">Tests échoués</option>
+                <option value="p95_ms">P95 Latence (ms)</option>
+                <option value="error_rate">Taux d'erreur %</option>
               </select>
             </div>
             <div style="display:flex;align-items:flex-end">

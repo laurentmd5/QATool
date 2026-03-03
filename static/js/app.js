@@ -50,7 +50,7 @@ window.resetBaseline = async () => {
 // ─── TRENDS & HISTORY FUNCTIONS ──────────────────────────────────────────────
 window.loadTrendData = async () => {
   const url = query('#baseUrl').value.trim();
-  const mode = query('#trendMode')?.value || 'TESTS';
+  const mode = query('#trendMode')?.value || 'standard';
   const metric = query('#trendMetric')?.value || 'success_rate';
   
   if (!url) {
@@ -101,58 +101,115 @@ function renderTrendChart(trend, metric) {
   const canvas = query('#trendChart');
   if (!canvas || trend.length === 0) return;
   
-  const ctx = canvas.getContext('2d');
-  const width = canvas.clientWidth || 600;
-  const height = canvas.clientHeight || 300;
-  
-  canvas.width = width;
-  canvas.height = height;
-  
-  // Simple line chart
-  const padding = 40;
-  const xStart = padding;
-  const yStart = height - padding;
-  const chartWidth = width - 2 * padding;
-  const chartHeight = height - 2 * padding;
-  
-  // Get values
-  const values = trend.map(d => d.value || 0);
-  const maxVal = Math.max(...values, 1);
-  
-  ctx.strokeStyle = '#3b82f6';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  
-  trend.forEach((point, i) => {
-    const x = xStart + (i / Math.max(trend.length - 1, 1)) * chartWidth;
-    const y = yStart - (point.value / maxVal) * chartHeight;
-    
-    if (i === 0) {
-      ctx.moveTo(x, y);
-    } else {
-      ctx.lineTo(x, y);
+  // Prepare data for Chart.js
+  const dates = trend.map(d => {
+    try {
+      const date = new Date(d.run_at);
+      return date.toLocaleDateString('fr-FR', {month: 'short', day: 'numeric'});
+    } catch {
+      return d.run_at || '–';
     }
   });
   
-  ctx.stroke();
+  const values = trend.map(d => d.value || 0);
   
-  // Draw axes
-  ctx.strokeStyle = '#666';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(xStart, yStart);
-  ctx.lineTo(width - padding, yStart);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(xStart, yStart);
-  ctx.lineTo(xStart, padding);
-  ctx.stroke();
+  // Destroy existing chart if any
+  if (window.trendChartInstance) {
+    window.trendChartInstance.destroy();
+  }
   
-  // Labels
-  ctx.fillStyle = '#999';
-  ctx.font = '10px monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('Temps →', width - 15, height - 8);
+  // Determine title and unit based on metric
+  const metricConfig = {
+    'success_rate': {title: 'Taux de succès', unit: '%', color: '#22c55e'},
+    'passed': {title: 'Tests réussis', unit: '', color: '#22c55e'},
+    'failed': {title: 'Tests échoués', unit: '', color: '#ef4444'},
+    'p95_ms': {title: 'P95 Latence', unit: 'ms', color: '#3b82f6'},
+    'error_rate': {title: 'Taux d\'erreur', unit: '%', color: '#ef4444'},
+    'vulnerabilities': {title: 'Vulnérabilités', unit: '', color: '#f97316'},
+    'regressions': {title: 'Régressions', unit: '', color: '#f59e0b'},
+  };
+  
+  const config = metricConfig[metric] || {title: metric, unit: '', color: '#3b82f6'};
+  
+  // Create Chart.js instance
+  const ctx = canvas.getContext('2d');
+  window.trendChartInstance = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: dates,
+      datasets: [{
+        label: `${config.title} (${config.unit})`.trim(),
+        data: values,
+        borderColor: config.color,
+        backgroundColor: config.color + '15',
+        borderWidth: 2,
+        tension: 0.4,
+        fill: true,
+        pointRadius: 4,
+        pointBackgroundColor: config.color,
+        pointBorderColor: '#fff',
+        pointBorderWidth: 1,
+        pointHoverRadius: 6,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: true,
+      plugins: {
+        legend: {
+          display: true,
+          position: 'top',
+          labels: {
+            color: 'var(--text-bright)',
+            font: {size: 12, family: 'var(--mono)'},
+            usePointStyle: true,
+            padding: 12,
+          }
+        },
+        tooltip: {
+          backgroundColor: 'rgba(0,0,0,0.8)',
+          titleColor: 'var(--text-bright)',
+          bodyColor: 'var(--text)',
+          borderColor: config.color,
+          borderWidth: 1,
+          padding: 8,
+          titleFont: {size: 12, weight: 'bold'},
+          bodyFont: {size: 11},
+          callbacks: {
+            afterLabel: function(context) {
+              return `${config.unit}`;
+            }
+          }
+        }
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          grid: {
+            color: 'rgba(255,255,255,0.05)',
+            drawBorder: false,
+          },
+          ticks: {
+            color: 'var(--text-muted)',
+            font: {size: 10},
+            callback: function(value) {
+              return value + (config.unit ? ' ' + config.unit : '');
+            }
+          }
+        },
+        x: {
+          grid: {
+            display: false,
+            drawBorder: false,
+          },
+          ticks: {
+            color: 'var(--text-muted)',
+            font: {size: 10},
+          }
+        }
+      }
+    }
+  });
 }
 
 function renderTrendStats(stats) {

@@ -1,0 +1,36 @@
+================================================================================
+RÉSUMÉ DES TESTS - QATool v2
+================================================================================
+Date: 2026-03-03 00:03:36
+Python: C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe
+Répertoire: C:\Users\Lenovo\OneDrive\Documents\QATool
+
+
+────────────────────────────────────────────────────────────────────────────────
+Fichier: test_all_flows.py
+Status: SUCCESS
+Passed: 8
+Failed: 0
+
+────────────────────────────────────────────────────────────────────────────────
+Fichier: test_comprehensive_simplified.py
+Status: TIMEOUT
+Passed: 0
+Failed: 0
+Erreur: Test execution timeout
+
+────────────────────────────────────────────────────────────────────────────────
+Fichier: test_e2e_realistic.py
+Status: SUCCESS
+Passed: 15
+Failed: 0
+
+────────────────────────────────────────────────────────────────────────────────
+Fichier: test_regression.py
+Status: FAILED
+Passed: 0
+Failed: 11
+
+================================================================================
+TOTAL: 23 PASSED, 11 FAILED
+================================================================================

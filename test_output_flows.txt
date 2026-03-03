@@ -1,0 +1,82 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.3, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe
+cachedir: .pytest_cache
+rootdir: C:\Users\Lenovo\OneDrive\Documents\QATool
+plugins: cov-7.0.0, flask-1.3.0
+collecting ... collected 8 items
+
+test_all_flows.py::test_flux_standard PASSED                             [ 12%]
+test_all_flows.py::test_flux_security PASSED                             [ 25%]
+test_all_flows.py::test_flux_sentinel PASSED                             [ 37%]
+test_all_flows.py::test_flux_reports PASSED                              [ 50%]
+test_all_flows.py::test_flux_gemini PASSED                               [ 62%]
+test_all_flows.py::test_flux_web_ui PASSED                               [ 75%]
+test_all_flows.py::test_flux_cli PASSED                                  [ 87%]
+test_all_flows.py::test_flux_components PASSED                           [100%]
+
+============================== warnings summary ===============================
+core\test_executor.py:52
+  C:\Users\Lenovo\OneDrive\Documents\QATool\core\test_executor.py:52: PytestCollectionWarning: cannot collect test class 'TestExecutor' because it has a __init__ constructor (from: test_all_flows.py)
+    class TestExecutor:
+
+test_all_flows.py:70
+  C:\Users\Lenovo\OneDrive\Documents\QATool\test_all_flows.py:70: PytestCollectionWarning: cannot collect test class 'TestResult' because it has a __init__ constructor (from: test_all_flows.py)
+    class TestResult:
+
+test_all_flows.py:83
+  C:\Users\Lenovo\OneDrive\Documents\QATool\test_all_flows.py:83: PytestCollectionWarning: cannot collect test class 'TestSuite' because it has a __init__ constructor (from: test_all_flows.py)
+    class TestSuite:
+
+test_all_flows.py::test_flux_standard
+  C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\Lib\site-packages\_pytest\python.py:170: PytestReturnNotNoneWarning: Test functions should return None, but test_all_flows.py::test_flux_standard returned <class 'test_all_flows.TestSuite'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+test_all_flows.py::test_flux_security
+  C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\Lib\site-packages\_pytest\python.py:170: PytestReturnNotNoneWarning: Test functions should return None, but test_all_flows.py::test_flux_security returned <class 'test_all_flows.TestSuite'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+test_all_flows.py::test_flux_sentinel
+  C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\Lib\site-packages\_pytest\python.py:170: PytestReturnNotNoneWarning: Test functions should return None, but test_all_flows.py::test_flux_sentinel returned <class 'test_all_flows.TestSuite'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+test_all_flows.py::test_flux_reports
+  C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\Lib\site-packages\_pytest\python.py:170: PytestReturnNotNoneWarning: Test functions should return None, but test_all_flows.py::test_flux_reports returned <class 'test_all_flows.TestSuite'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+test_all_flows.py::test_flux_gemini
+  C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\Lib\site-packages\_pytest\python.py:170: PytestReturnNotNoneWarning: Test functions should return None, but test_all_flows.py::test_flux_gemini returned <class 'test_all_flows.TestSuite'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+test_all_flows.py::test_flux_web_ui
+  C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\Lib\site-packages\_pytest\python.py:170: PytestReturnNotNoneWarning: Test functions should return None, but test_all_flows.py::test_flux_web_ui returned <class 'test_all_flows.TestSuite'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+test_all_flows.py::test_flux_cli
+  C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\Lib\site-packages\_pytest\python.py:170: PytestReturnNotNoneWarning: Test functions should return None, but test_all_flows.py::test_flux_cli returned <class 'test_all_flows.TestSuite'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+test_all_flows.py::test_flux_components
+  C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\Lib\site-packages\_pytest\python.py:170: PytestReturnNotNoneWarning: Test functions should return None, but test_all_flows.py::test_flux_components returned <class 'test_all_flows.TestSuite'>.
+  Did you mean to use `assert` instead of `return`?
+  See https://docs.pytest.org/en/stable/how-to/assert.html#return-not-none for more information.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 8 passed, 11 warnings in 4.87s ========================
+
+
+=== STDERR ===
