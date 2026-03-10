@@ -349,11 +349,120 @@ Minimum 15 checks, maximum 30."""
         return results
 
     def _run_check(self, check: SecurityCheck):
-        """Exécute un check de sécurité individuel."""
+        """Exécute un check de sécurité individuel (logique réelle OWASP)."""
         start = time.time()
         url = self._build_url(check.endpoint, check.params)
-
         try:
+            # A01 — Broken Access Control
+            if check.check_id.startswith("A01") or "access control" in check.name.lower():
+                resp = self.session.get(url, allow_redirects=False, timeout=8)
+                check.actual_status = resp.status_code
+                check.duration_ms = int((time.time() - start) * 1000)
+                should_be_blocked = check.expected_blocked if hasattr(check, "expected_blocked") else True
+                if resp.status_code == 200 and should_be_blocked:
+                    check.status = "VULN"
+                    check.message = f"Accès non autorisé (HTTP 200) sur {url}"
+                elif resp.status_code in (401, 403, 302, 301):
+                    check.status = "PASS"
+                    check.message = f"Accès bloqué (HTTP {resp.status_code})"
+                else:
+                    check.status = "PASS"
+                    check.message = f"HTTP {resp.status_code} (comportement inattendu)"
+                return
+
+            # A02 — Cryptographic Failures
+            if check.check_id.startswith("A02") or "crypto" in check.name.lower():
+                resp = self.session.get(url, timeout=8)
+                check.actual_status = resp.status_code
+                check.duration_ms = int((time.time() - start) * 1000)
+                missing = []
+                security_headers = {
+                    "Strict-Transport-Security": "HSTS manquant",
+                    "X-Content-Type-Options": "Content-Type sniffing possible",
+                    "X-Frame-Options": "Clickjacking possible",
+                    "Content-Security-Policy": "CSP absent",
+                }
+                for header, msg in security_headers.items():
+                    if header not in resp.headers:
+                        missing.append(msg)
+                if missing:
+                    check.status = "VULN"
+                    check.message = "Headers de sécurité manquants"
+                    check.vuln_details = " | ".join(missing)
+                else:
+                    check.status = "PASS"
+                    check.message = "Tous les headers de sécurité présents"
+                return
+
+            # A03 — Injection
+            if check.check_id.startswith("A03") or "injection" in check.name.lower():
+                payloads = ["' OR '1'='1", "<script>alert(1)</script>", "1; DROP TABLE"]
+                vuln = False
+                vuln_details = ""
+                for payload in payloads:
+                    test_url = f"{url}?id={payload}"
+                    resp = self.session.get(test_url, timeout=8)
+                    body = resp.text.lower()
+                    sql_signals = ["syntax error", "mysql_", "pg_", "sqlite", "ora-"]
+                    xss_signals = [payload.lower() in body]
+                    if any(s in body for s in sql_signals) or any(xss_signals):
+                        vuln = True
+                        vuln_details = f"Payload réfléchi ou erreur SQL pour : {payload}"
+                        break
+                check.actual_status = resp.status_code
+                check.duration_ms = int((time.time() - start) * 1000)
+                if vuln:
+                    check.status = "VULN"
+                    check.message = "Injection détectée"
+                    check.vuln_details = vuln_details
+                else:
+                    check.status = "PASS"
+                    check.message = "Aucune injection détectée"
+                return
+
+            # A05 — Security Misconfiguration
+            if check.check_id.startswith("A05") or "misconfig" in check.name.lower():
+                resp = self.session.get(url, timeout=8)
+                check.actual_status = resp.status_code
+                check.duration_ms = int((time.time() - start) * 1000)
+                debug_signals = [
+                    "debugger" in resp.text.lower(),
+                    "traceback" in resp.text.lower(),
+                    "werkzeug" in resp.text.lower(),
+                    resp.headers.get("X-Debug-Token", "") != "",
+                    "DEBUG = True" in resp.text,
+                ]
+                if any(debug_signals):
+                    check.status = "VULN"
+                    check.message = "Mode debug ou trace détecté"
+                else:
+                    check.status = "PASS"
+                    check.message = "Pas de debug/trace détecté"
+                return
+
+            # A07 — Authentication Failures
+            if check.check_id.startswith("A07") or "auth" in check.name.lower():
+                login_url = urljoin(self.base_url, getattr(check, "login_endpoint", "/api/auth/login"))
+                blocked_after = 0
+                for i in range(6):
+                    resp = self.session.post(login_url,
+                        json={"email": "test@test.com", "password": f"wrong{i}"},
+                        timeout=8)
+                    if resp.status_code in (429, 403):
+                        blocked_after = i + 1
+                        break
+                check.actual_status = resp.status_code
+                check.duration_ms = int((time.time() - start) * 1000)
+                if blocked_after == 0:
+                    check.status = "VULN"
+                    check.message = "Aucun rate limiting après 6 tentatives"
+                    check.vuln_details = "Aucun blocage détecté"
+                else:
+                    check.status = "PASS"
+                    check.message = f"Bloqué après {blocked_after} tentatives"
+                return
+
+            # Fallback : ancienne logique
             resp = self._make_request(check, url)
             check.actual_status = resp.status_code
             check.duration_ms = int((time.time() - start) * 1000)
@@ -485,47 +594,39 @@ Minimum 15 checks, maximum 30."""
         return body[:max_len].replace("\n", " ").strip() + ("..." if len(body) > max_len else "")
 
     def calculate_score(self, results: list) -> dict:
-        """Calcule le score de sécurité global (0-100)."""
-        if not results:
-            return {"score": 100, "grade": "A", "risk_level": "MINIMAL"}
-
-        total_possible = sum(SEVERITY_SCORE.get(r.get("severity", "LOW"), 2) for r in results)
-        vuln_penalty = sum(
-            SEVERITY_SCORE.get(r.get("severity", "LOW"), 2)
-            for r in results if r.get("status") == "VULN"
+        """Calcule le score de sécurité global (0-100) selon pondération stricte."""
+        SEVERITY_SCORE = {"CRITICAL": 25, "HIGH": 15, "MEDIUM": 8, "LOW": 3, "INFO": 0}
+        base = 100
+        vulns = [r for r in results if r.get("status") == "VULN"]
+        for v in vulns:
+            base -= SEVERITY_SCORE.get(v.get("severity", "LOW"), 3)
+        score = max(0, base)
+        grade = (
+            "A" if score >= 90 else
+            "B" if score >= 75 else
+            "C" if score >= 60 else
+            "D" if score >= 40 else "F"
         )
-
-        if total_possible == 0:
-            score = 100
-        else:
-            score = max(0, int(100 - (vuln_penalty / total_possible) * 100))
-
-        if score >= 90:
-            grade, risk = "A", "MINIMAL"
-        elif score >= 75:
-            grade, risk = "B", "FAIBLE"
-        elif score >= 60:
-            grade, risk = "C", "MODÉRÉ"
-        elif score >= 40:
-            grade, risk = "D", "ÉLEVÉ"
-        else:
-            grade, risk = "F", "CRITIQUE"
-
-        vulns_by_severity = {}
-        for r in results:
-            if r.get("status") == "VULN":
-                sev = r.get("severity", "MEDIUM")
-                vulns_by_severity[sev] = vulns_by_severity.get(sev, 0) + 1
-
+        risk = (
+            "CRITIQUE" if score < 40 else
+            "ÉLEVÉ"    if score < 60 else
+            "MODÉRÉ"   if score < 75 else
+            "FAIBLE"   if score < 90 else
+            "MINIMAL"
+        )
+        by_severity = {}
+        for v in vulns:
+            s = v.get("severity", "LOW")
+            by_severity[s] = by_severity.get(s, 0) + 1
         return {
             "score": score,
             "grade": grade,
             "risk_level": risk,
             "total_checks": len(results),
-            "vulnerabilities": sum(1 for r in results if r.get("status") == "VULN"),
+            "vulnerabilities": len(vulns),
             "passed": sum(1 for r in results if r.get("status") == "PASS"),
             "errors": sum(1 for r in results if r.get("status") == "ERROR"),
-            "by_severity": vulns_by_severity,
+            "by_severity": by_severity,
         }
 
 
