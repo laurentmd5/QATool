@@ -186,6 +186,8 @@ class CLIv2:
                 if scenario.lower() in ("quit", "exit", "q"):
                     break
                 self._run_sentinel(base_url, api_key, scenario, output_path, reset_baseline, auth_config)
+            elif mode == "openapi":
+                self._run_openapi(base_url, api_key, output_path, auth_config)
             else:
                 scenario = scenario_arg or self._ask_scenario(mode)
                 if scenario.lower() in ("quit", "exit", "q"):
@@ -955,6 +957,128 @@ class CLIv2:
             }
         
         return config
+
+    def _run_openapi(self, base_url: str, api_key: str, output_path: str|None, auth_config: dict|None):
+        """Lance le mode OpenAPI complet avec auto-découverte et test."""
+        from core.openapi_parser import OpenAPIParser
+        
+        self.section("Mode OpenAPI — Auto-découverte et Test")
+        
+        parser = OpenAPIParser(base_url)
+        
+        # Auto-découverte
+        self.log("🔍 Découverte automatique de la spec OpenAPI...", style="cyan")
+        found_url = parser.auto_discover()
+        
+        if not found_url:
+            spec_url = self.ask("📋 URL ou chemin local de la spec OpenAPI", "")
+            if not spec_url:
+                self.print("[red]❌ Spec OpenAPI non trouvée et non fournie.[/red]" if HAS_RICH 
+                          else "❌ Spec manquante.")
+                return
+            if spec_url.startswith("http"):
+                parser.load_from_url(spec_url)
+            else:
+                parser.load_from_file(spec_url)
+        else:
+            self.log(f"✅ Spec trouvée : {found_url}", style="green")
+        
+        # Obtenir infos
+        info = parser.get_info()
+        self.print(f"[bold]{info['title']}[/bold] v{info['version']}" if HAS_RICH 
+                  else f"{info['title']} v{info['version']}")
+        self.log(f"{info['endpoints_count']} endpoints documentés", style="dim")
+        
+        # Choix du mode de génération
+        if HAS_RICH:
+            test_mode = self.ask("Mode de génération", "standard",
+                               choices={"standard": "Happy path + erreurs basiques",
+                                       "thorough": "Standard + edge cases",
+                                       "security": "Orienté failles OWASP"})
+        else:
+            print("\nMode de génération (standard/thorough/security) :")
+            test_mode = input("  Choix [standard]: ").strip() or "standard"
+        
+        enrich = self.confirm("🧠 Enrichir avec Gemini (cas d'erreur intelligents) ?", default=bool(api_key))
+        
+        # Génération du plan
+        self.log("📋 Génération du plan de test...", style="cyan")
+        test_plan = parser.generate_test_plan(mode=test_mode)
+        
+        # Enrichissement optionnel
+        if enrich and api_key:
+            self.log("🧠 Enrichissement Gemini...", style="purple")
+            try:
+                agent = GeminiAgent(api_key)
+                test_plan = agent.enrich_openapi_plan(test_plan, base_url)
+            except Exception as e:
+                self.log(f"⚠️  Enrichissement échoué : {e}", style="yellow")
+        
+        # Afficher le plan
+        steps = test_plan.get("steps", [])
+        self.print(f"\n[green]✅ {len(steps)} étapes générées[/green]" if HAS_RICH 
+                  else f"\n✅ {len(steps)} étapes générées")
+        
+        if not self.confirm("\n[bold]▶ Exécuter ?[/bold]" if HAS_RICH else "Exécuter ?"):
+            return
+        
+        # Exécution
+        executor = TestExecutor(base_url, auth_config=auth_config)
+        
+        # Auth si configurée
+        if auth_config:
+            try:
+                auth_report = executor.authenticate()
+                self.log(f"✅ Authentification OK", style="green")
+            except Exception as e:
+                self.log(f"⚠️  Auth échouée : {e}", style="yellow")
+        
+        # Exécution avec barre de progrès
+        all_results = []
+        if HAS_RICH:
+            from rich.progress import Progress, SpinnerColumn, BarColumn, TextColumn
+            with Progress(
+                SpinnerColumn(),
+                BarColumn(),
+                TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+            ) as progress:
+                task = progress.add_task("[cyan]Exécution...", total=len(steps))
+                for step_def in steps:
+                    try:
+                        result_obj = executor._execute_step(step_def)
+                        all_results.append(result_obj.to_dict())
+                        progress.update(task, advance=1)
+                    except Exception as e:
+                        all_results.append({"step": len(all_results)+1, "status": "ERROR", "message": str(e)})
+        else:
+            for i, step_def in enumerate(steps, 1):
+                try:
+                    result_obj = executor._execute_step(step_def)
+                    all_results.append(result_obj.to_dict())
+                    print(f"  [{i}/{len(steps)}] ✅")
+                except Exception as e:
+                    all_results.append({"step": len(all_results)+1, "status": "ERROR", "message": str(e)})
+        
+        # Résultats
+        passed = sum(1 for r in all_results if r.get("status") == "PASS")
+        failed = sum(1 for r in all_results if r.get("status") == "FAIL")
+        errors = sum(1 for r in all_results if r.get("status") == "ERROR")
+        
+        self.print("")
+        self._display_summary_table([
+            ("Passed", passed),
+            ("Failed", failed),
+            ("Errors", errors),
+            ("Total", len(all_results)),
+        ])
+        
+        # Sauvegarder le rapport
+        if output_path:
+            try:
+                saved = self.reporter.auto_save("openapi", output_path, test_plan, all_results, base_url)
+                self.log(f"📄 Rapport sauvegardé : {saved}", style="green")
+            except Exception as e:
+                self.log(f"⚠️  Impossible de sauvegarder le rapport : {e}", style="yellow")
 
     def show_history(self, args):
         """Display run history."""

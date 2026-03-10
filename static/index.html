@@ -55,6 +55,7 @@
       <div class="mode-tab active-standard" id="tab-standard" onclick="switchMode('standard')">TESTS</div>
       <div class="mode-tab" id="tab-security" onclick="switchMode('security')">SÉCURITÉ</div>
       <div class="mode-tab" id="tab-sentinel" onclick="switchMode('sentinel')">SENTINELLE</div>
+      <div class="mode-tab" id="tab-openapi" onclick="switchMode('openapi')">OPENAPI</div>
     </div>
 
     <!-- MODE: STANDARD -->
@@ -142,6 +143,36 @@
       </button>
       <button class="reset-btn" style="width:100%; margin-top:6px" onclick="resetBaseline()">
         🗑 Réinitialiser la baseline
+      </button>
+    </div>
+
+    <!-- MODE: OPENAPI -->
+    <div class="sidebar-section mode-content" id="mode-openapi">
+      <div class="sidebar-label" style="margin-top:4px">Spec OpenAPI</div>
+      <div style="display:flex; gap:8px;">
+        <input type="text" id="openApiUrl" placeholder="URL ou chemin (auto-discover si vide)" style="flex:1; padding:6px; border:1px solid var(--border); border-radius:4px; font-size:11px">
+        <button onclick="discoverOpenAPI()" id="discoverBtn" style="padding:6px 8px; background:var(--primary); color:white; border:none; border-radius:4px; cursor:pointer; font-size:11px">🔍</button>
+      </div>
+      <div id="specInfo" style="margin: 8px 0; font-size: 0.85em; color: #666; min-height:20px"></div>
+      
+      <div class="input-wrap">
+        <label>Mode de génération</label>
+        <select id="openApiMode" style="width:100%; padding:6px; border:1px solid var(--border); border-radius:4px; font-size:11px">
+          <option value="standard">Standard (happy path)</option>
+          <option value="thorough">Thorough (edge cases)</option>
+          <option value="security">Security (failles)</option>
+        </select>
+      </div>
+      
+      <div class="input-wrap">
+        <label style="display:flex; align-items:center; gap:6px; cursor:pointer">
+          <input type="checkbox" id="enrichCheck" checked style="width:14px; height:14px"> 
+          🧠 Enrichir avec Gemini
+        </label>
+      </div>
+      
+      <button class="exec-btn" style="background: var(--primary); margin-top: 12px; width:100%;" onclick="runOpenAPI()">
+        ▶ Générer et Tester
       </button>
     </div>
 

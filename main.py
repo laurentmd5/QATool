@@ -135,11 +135,12 @@ Exemples :
     cli_p = subparsers.add_parser("cli", help="Interface terminal")
     cli_p.add_argument("--url", default=app_cfg.get("url", ""))
     cli_p.add_argument("--api-key", dest="api_key", default="")
-    cli_p.add_argument("--mode", choices=["standard", "security", "sentinel"], default="standard")
+    cli_p.add_argument("--mode", choices=["standard", "security", "sentinel", "openapi"], default="standard")
     cli_p.add_argument("--scenario", default="")
     cli_p.add_argument("--preset", default="")
     cli_p.add_argument("--output", default="")
     cli_p.add_argument("--reset-baseline", dest="reset_baseline", action="store_true")
+    cli_p.add_argument("--openapi", default="", help="URL ou chemin local de la spec OpenAPI/Swagger")
 
     # history
     hist_p = subparsers.add_parser("history", help="View run history")

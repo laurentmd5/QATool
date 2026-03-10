@@ -601,6 +601,196 @@ def get_history_stats():
     return jsonify(stats)
 
 
+# ─── OPENAPI/SWAGGER SUPPORT ──────────────────────────────────────────────────
+@app.route("/openapi/discover")
+def openapi_discover():
+    """
+    GET /openapi/discover?url=http://localhost:5000
+    Tente d'auto-découvrir la spec OpenAPI.
+    Retourne: {"found": true, "spec_url": "/openapi.json", "info": {...}}
+    """
+    base_url = request.args.get("url", "").strip()
+    
+    if not base_url:
+        return jsonify({"found": False, "error": "URL manquante"})
+    
+    try:
+        from core.openapi_parser import OpenAPIParser
+        parser = OpenAPIParser(base_url)
+        found_url = parser.auto_discover()
+        
+        if found_url:
+            info = parser.get_info()
+            return jsonify({
+                "found": True,
+                "spec_url": found_url,
+                "info": info
+            })
+        else:
+            return jsonify({"found": False})
+    except Exception as e:
+        return jsonify({"found": False, "error": str(e)})
+
+
+@app.route("/run/openapi")
+def run_openapi():
+    """
+    SSE stream: génère et exécute les tests depuis une spec OpenAPI.
+    
+    Paramètres:
+      url       : URL de l'application
+      key       : Clé Gemini (optionnel, héritée de GEMINI_API_KEY)
+      spec_url  : URL ou chemin de la spec (optionnel, auto-discover si absent)
+      test_mode : standard | thorough | security (défaut: standard)
+      enrich    : true | false (enrichissement Gemini, défaut: false)
+      auth      : JSON config auth (optionnel)
+    """
+    base_url  = request.args.get("url", "").strip()
+    api_key   = request.args.get("key", "").strip() or os.environ.get("GEMINI_API_KEY", "")
+    spec_url  = request.args.get("spec_url", "").strip()
+    test_mode = request.args.get("test_mode", "standard")
+    enrich    = request.args.get("enrich", "false").lower() == "true"
+    auth_json = request.args.get("auth", "")
+    auth_config = json.loads(auth_json) if auth_json else None
+
+    def generate():
+        try:
+            from core.openapi_parser import OpenAPIParser
+            
+            parser = OpenAPIParser(base_url)
+            
+            # ─ 1. Chargement de la spec ─────────────────────────────────
+            yield sse_event({"type": "status", "message": "Chargement de la spec OpenAPI..."})
+            
+            if spec_url:
+                # Charger depuis URL ou fichier
+                if spec_url.startswith("http"):
+                    parser.load_from_url(spec_url)
+                else:
+                    parser.load_from_file(spec_url)
+            else:
+                # Auto-découverte
+                found = parser.auto_discover()
+                if not found:
+                    yield sse_event({
+                        "type": "error",
+                        "message": "Spec OpenAPI introuvable. Utilisez spec_url ou assurez-vous que /openapi.json existe."
+                    })
+                    return
+            
+            info = parser.get_info()
+            yield sse_event({"type": "spec_info", "info": info})
+            
+            # ─ 2. Génération du plan ────────────────────────────────────
+            yield sse_event({
+                "type": "status",
+                "message": f"Génération du plan ({info['endpoints_count']} endpoints)..."
+            })
+            test_plan = parser.generate_test_plan(mode=test_mode)
+            
+            # ─ 3. Enrichissement Gemini (optionnel) ────────────────────
+            if enrich and api_key:
+                yield sse_event({"type": "status", "message": "Enrichissement Gemini (cas d'erreur + auth)..."})
+                try:
+                    agent = GeminiAgent(api_key)
+                    test_plan = agent.enrich_openapi_plan(test_plan, base_url)
+                except Exception as e:
+                    yield sse_event({
+                        "type": "warning",
+                        "message": f"Enrichissement Gemini ignoré : {str(e)[:100]}"
+                    })
+            
+            steps = test_plan.get("steps", [])
+            yield sse_event({
+                "type": "plan",
+                "title": test_plan.get("scenario_title", "OpenAPI Tests"),
+                "total": len(steps),
+                "source": "openapi"
+            })
+            
+            # ─ 4. Exécution step par step ────────────────────────────────
+            executor = TestExecutor(base_url, auth_config=auth_config)
+            
+            # Auth si configurée
+            if auth_config:
+                try:
+                    auth_report = executor.authenticate()
+                    yield sse_event({"type": "auth", "report": auth_report})
+                except Exception as e:
+                    yield sse_event({
+                        "type": "warning",
+                        "message": f"Authentification : {str(e)[:100]}"
+                    })
+            
+            all_results = []
+            for i, step_def in enumerate(steps):
+                try:
+                    result_obj = executor._execute_step(step_def)
+                    result = result_obj.to_dict()
+                    all_results.append(result)
+                    yield sse_event({"type": "step", "result": result})
+                except Exception as e:
+                    yield sse_event({
+                        "type": "step",
+                        "result": {
+                            "step": i + 1,
+                            "description": step_def.get("description", "Unnamed step"),
+                            "status": "ERROR",
+                            "message": str(e)[:200],
+                            "duration_ms": 0
+                        }
+                    })
+                time.sleep(0.05)
+            
+            # ─ 5. Analyse Gemini et done ────────────────────────────────
+            analysis = ""
+            try:
+                agent = GeminiAgent(api_key)
+                analysis = agent.analyze_results(test_plan, all_results)
+            except Exception:
+                pass
+            
+            passed = sum(1 for r in all_results if r.get("status") == "PASS")
+            
+            # Sauvegarder en historique
+            if history_db:
+                try:
+                    summary = {
+                        "total": len(all_results),
+                        "passed": passed,
+                        "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
+                        "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+                        "success_rate": (passed / len(all_results) * 100) if all_results else 0,
+                    }
+                    history_db.save_run(
+                        "OPENAPI",
+                        base_url,
+                        test_plan.get("scenario_title", "OpenAPI Test")[:100],
+                        0,
+                        summary
+                    )
+                except Exception:
+                    pass  # Ignore history failures
+            
+            yield sse_event({
+                "type": "done",
+                "analysis": analysis,
+                "summary": {
+                    "passed": passed,
+                    "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
+                    "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+                    "total": len(all_results),
+                    "source": "openapi",
+                }
+            })
+            
+        except Exception as e:
+            yield sse_event({"type": "error", "message": str(e)})
+
+    return Response(generate(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 # ─── LAUNCH ───────────────────────────────────────────────────────────────────
 def launch_web(port: int = 7777, open_browser: bool = True):
     """Lance le serveur web et ouvre le navigateur."""

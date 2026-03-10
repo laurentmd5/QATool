@@ -3,7 +3,7 @@
 /* ─────────────────────────────────────────────────────────────────────────── */
 
 import { initModeHandlers, switchMode } from './handlers/modes.js';
-import { runStandard, runSecurity, runSentinel } from './handlers/executor.js';
+import { runStandard, runSecurity, runSentinel, discoverOpenAPI, runOpenAPI } from './handlers/executor.js';
 import { log, clearLogs } from './modules/logger.js';
 import { switchResultTab } from './modules/ui.js';
 import { query } from './utils/helpers.js';
@@ -38,6 +38,8 @@ window.setExample = (text) => {
 window.runStandard = runStandard;
 window.runSecurity = runSecurity;
 window.runSentinel = runSentinel;
+window.discoverOpenAPI = discoverOpenAPI;
+window.runOpenAPI = runOpenAPI;
 
 window.resetBaseline = async () => {
   const url = query('#baseUrl').value.trim();

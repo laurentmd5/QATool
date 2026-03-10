@@ -1,0 +1,95 @@
+{
+  "name": "ekengue-vscode",
+  "displayName": "EKENGUE — QA & Security Testing",
+  "description": "VS Code extension pour intégrer EKENGUE QA Tool — tests, sécurité, et surveillance en temps réel",
+  "version": "1.0.0",
+  "publisher": "ekengue",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Testing",
+    "Debuggers"
+  ],
+  "activationEvents": [
+    "workspaceContains:**/qa_gemini.yml"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "ekengue.showPanel",
+        "title": "EKENGUE: Mission Control"
+      },
+      {
+        "command": "ekengue.discoverServer",
+        "title": "EKENGUE: Discover Server"
+      },
+      {
+        "command": "ekengue.testRoute",
+        "title": "Test with EKENGUE",
+        "when": "editorTextFocus && editorLangId == python"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "ekengue.showPanel",
+          "when": "workspaceFolder"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "ekengue.showPanel",
+        "key": "ctrl+shift+e",
+        "mac": "cmd+shift+e"
+      }
+    ],
+    "configuration": {
+      "title": "EKENGUE",
+      "properties": {
+        "ekengue.serverUrl": {
+          "type": "string",
+          "default": "http://localhost:7777",
+          "description": "URL du serveur EKENGUE"
+        },
+        "ekengue.autoStartServer": {
+          "type": "boolean",
+          "default": false,
+          "description": "Démarrer automatiquement le serveur EKENGUE si indisponible"
+        },
+        "ekengue.pythonPath": {
+          "type": "string",
+          "default": "python",
+          "description": "Chemin vers l'exécutable Python"
+        },
+        "ekengue.codeLensEnabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Afficher les CodeLens sur les routes"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "tsc -p ./tsconfig.json",
+    "watch": "tsc -watch -p ./tsconfig.json",
+    "test": "node ./out/test/runTest.js",
+    "pretest": "npm run build && npm run lint",
+    "lint": "eslint src/**/*.ts",
+    "package": "@vscode/vsce package",
+    "clean": "rm -rf dist out"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^7.0.0",
+    "@typescript-eslint/parser": "^7.0.0",
+    "eslint": "^9.0.0",
+    "typescript": "^5.3.0",
+    "@vscode/vsce": "^2.24.0"
+  },
+  "dependencies": {}
+}

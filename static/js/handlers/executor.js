@@ -13,7 +13,7 @@ export function initExecutionHandlers() {
 }
 
 function disableButtons(disabled) {
-  [SELECTORS.runStandardBtn, SELECTORS.runSecurityBtn, SELECTORS.runSentinelBtn].forEach(sel => {
+  [SELECTORS.runStandardBtn, SELECTORS.runSecurityBtn, SELECTORS.runSentinelBtn, '#runOpenAPIBtn'].forEach(sel => {
     const btn = query(sel);
     if (btn) btn.disabled = disabled;
   });
@@ -521,5 +521,107 @@ export async function runSentinel() {
       disableButtons(false);
       es.close();
     }
+  };
+}
+
+export async function discoverOpenAPI() {
+  const url = query('#baseUrl').value.trim();
+  if (!url) return alert('URL requise');
+
+  const btn = document.getElementById('discoverBtn');
+  btn.disabled = true;
+  btn.textContent = '🔍 ...';
+
+  try {
+    const resp = await fetch(`/openapi/discover?url=${encodeURIComponent(url)}`);
+    const data = await resp.json();
+
+    if (data.found) {
+      const info = data.info;
+      query('#specInfo').innerHTML = `✅ <strong>${escHtml(info.title)}</strong> v${info.version} — ${info.endpoints_count} endpoints`;
+      query('#openApiUrl').value = data.spec_url;
+      log(`Spec trouvée: ${data.spec_url}`, 'success');
+    } else {
+      query('#specInfo').innerHTML = '❌ Spec non trouvée — spécifier l\'URL manuellement';
+      log('Auto-discover échoué', 'warn');
+    }
+  } catch (e) {
+    query('#specInfo').innerHTML = `❌ Erreur: ${escHtml(e.message)}`;
+    log(`Erreur découverte: ${e.message}`, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🔍 Découvrir';
+  }
+}
+
+export async function runOpenAPI() {
+  const url = query('#baseUrl').value.trim();
+  const key = query('#apiKey').value.trim();
+  const specUrl = query('#openApiUrl').value.trim();
+  const testMode = query('#openApiMode').value;
+  const enrich = query('#enrichCheck').checked;
+
+  if (!url) return alert('URL requise');
+
+  clearResults();
+  disableButtons(true);
+  setStatus('running', 'OPENAPI');
+  document.getElementById('rtab-steps').style.display = 'flex';
+  log('Démarrage mode OpenAPI', 'ai');
+
+  const state = getState();
+  if (state.eventSource) state.eventSource.close();
+
+  const params = new URLSearchParams({
+    url, key, spec_url: specUrl,
+    test_mode: testMode, enrich: enrich.toString()
+  });
+
+  const es = new EventSource(`/run/openapi?${params}`);
+  setState({ eventSource: es });
+
+  let stepIdx = 0, totalSteps = 0;
+  let allResults = [];
+
+  es.onmessage = function(e) {
+    const data = JSON.parse(e.data);
+
+    if (data.type === 'spec_info') {
+      const info = data.info;
+      log(`📋 ${escHtml(info.title)} v${info.version} — ${info.endpoints_count} endpoints`, 'ai');
+    } else if (data.type === 'status') {
+      log(data.message, 'info');
+    } else if (data.type === 'plan') {
+      totalSteps = data.total;
+      setProgress(0, 'openapi');
+      log(`Plan OpenAPI: ${totalSteps} étapes (mode: ${testMode})`, 'ai');
+    } else if (data.type === 'step') {
+      stepIdx++;
+      setProgress((stepIdx/totalSteps)*100, 'openapi');
+      allResults.push(data.result);
+      addStepRow(data.result, stepIdx);
+      log(`[${stepIdx}/${totalSteps}] ${data.result.description} — ${data.result.message}`,
+          data.result.status === 'PASS' ? 'success' : 'error');
+    } else if (data.type === 'done') {
+      renderStandardStats(allResults);
+      const passed = allResults.filter(r => r.status === 'PASS').length;
+      const ok = passed === allResults.length;
+      setStatus(ok ? 'done-ok' : 'done-fail', ok ? '✅ SUCCÈS' : '⚠️ RÉSULTATS');
+      log(ok ? 'Test OpenAPI réussi!' : 'Certains tests ont échoué', ok ? 'success' : 'warn');
+      switchResultTab('steps');
+      disableButtons(false);
+      es.close();
+    } else if (data.type === 'error') {
+      log('Erreur OpenAPI: ' + data.message, 'error');
+      setStatus('idle', 'ERREUR');
+      disableButtons(false);
+      es.close();
+    }
+  };
+
+  es.onerror = function() {
+    log('Connexion SSE fermée', 'warn');
+    disableButtons(false);
+    es.close();
   };
 }

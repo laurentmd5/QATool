@@ -193,3 +193,76 @@ Génère un rapport de 3-4 phrases maximum avec :
             f"Tests terminés : {passed}/{total} réussis ({rate:.0f}%).\n"
             f"{'✅ Tous les tests passent.' if passed == total else '⚠️ Des tests ont échoué, vérifiez les détails.'}"
         )
+
+    def enrich_openapi_plan(self, plan: dict, base_url: str) -> dict:
+        """
+        Enrichit un plan de test généré par OpenAPIParser avec des cas d'erreur
+        intelligents, tests d'authentification et vérifications pertinentes.
+        
+        Utilisé optionnellement après OpenAPIParser.generate_test_plan() pour
+        générer des tests plus complets au-delà du simple happy path.
+        
+        Args:
+            plan: Plan généré par OpenAPIParser.generate_test_plan()
+            base_url: URL de l'application cible
+            
+        Returns:
+            dict: Plan enrichi avec étapes supplémentaires (même format)
+        """
+        if not self.is_configured():
+            # Si pas d'API key, retourner le plan tel quel
+            return plan
+        
+        prompt = f"""Tu es un expert en tests QA. 
+        
+Voici un plan de test généré automatiquement depuis une spec OpenAPI pour l'API {base_url}.
+Le plan est très basique (happy path seulement).
+
+Plan actuel :
+{json.dumps(plan, indent=2, ensure_ascii=False)[:2000]}
+
+ENRICHIS ce plan en ajoutant, pour 3-4 groupes d'endpoints:
+1. UN test avec une valeur invalide (400 attendu) — ex: email mal formé, nombre négatif
+2. UN test d'authentification manquante (401 attendu) — si l'endpoint est protégé
+3. UNE vérification de contenu pertinente sur la réponse — structure JSON validée
+
+Règles STRICTES :
+- CONSERVE EXACTEMENT le même format JSON
+- Ajoute les steps NOUVEAUX à la liste 'steps' existante
+- NE DUPLIQUE PAS les steps déjà présents
+- Incrémente les numéros 'step' correctement (dernier step + 1, +2, etc.)
+- Chaque nouveau step doit avoir les champs: step, action, description, expected
+- Utilise UNIQUEMENT les actions autorisées : GET_REQUEST, POST_REQUEST, CHECK_STATUS, CHECK_JSON_KEY, etc.
+- NE MODIFIE PAS le champ "source": "openapi"
+
+Retourne UNIQUEMENT du JSON valide, sans markdown ni commentaires."""
+
+        try:
+            client = self._get_client()
+            response = client.models.generate_content(
+                model=self.model_name,
+                contents=prompt
+            )
+            raw_text = response.text.strip()
+            
+            # Nettoyer la réponse si elle contient du markdown
+            if raw_text.startswith("```"):
+                lines = raw_text.split("\n")
+                raw_text = "\n".join(lines[1:-1])
+            
+            enriched_plan = json.loads(raw_text)
+            
+            # Validation: vérifier que 'steps' existe et que la structure est correcte
+            if "steps" not in enriched_plan:
+                enriched_plan["steps"] = plan.get("steps", [])
+            
+            # Préserver les métadonnées originales
+            enriched_plan["source"] = plan.get("source", "openapi")
+            enriched_plan["spec_info"] = plan.get("spec_info", {})
+            
+            return enriched_plan
+            
+        except (json.JSONDecodeError, Exception) as e:
+            # Si l'enrichissement échoue, retourner le plan original
+            # (pas de rupture du flux)
+            return plan

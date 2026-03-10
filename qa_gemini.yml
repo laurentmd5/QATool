@@ -36,6 +36,14 @@ presets:
     scenario: "Surveiller les routes critiques / et /api/users"
     mode: sentinel
 
+  openapi-standard:
+    mode: openapi
+    # spec_url sera découverte automatiquement
+
+  openapi-thorough:
+    mode: openapi
+    # Enrichissement Gemini recommandé pour le mode thorough
+
 sentinel:
   # Seuils de détection des régressions
   perf_degradation_pct: 30      # Alerte si >30% plus lent
@@ -99,30 +107,3 @@ fix_advisor:
 auth:
   # Authentication type: none | jwt | session | api_key | basic
   type: none
-  
-  # For JWT authentication
-  # login_endpoint: "/api/auth/login"
-  # method: "POST"
-  # credentials:
-  #   email: "test@example.com"
-  #   password: "password"
-  # token_path: "token"  # JSON path in response (supports dotted notation)
-  # header_name: "Authorization"
-  # header_prefix: "Bearer"
-  # refresh_endpoint: "/api/auth/refresh"  # Optional
-  
-  # For API Key authentication
-  # api_key: "sk-1234567890..."  # Or use AUTH_APIKEY env var
-  # api_key_param: "X-Api-Key"  # Header name or query param name
-  
-  # For Basic auth
-  # credentials:
-  #   username: "admin"
-  #   password: "password"
-  
-  # For Session authentication (login_endpoint + session cookies)
-  # login_endpoint: "/login"
-  # method: "POST"
-  # credentials:
-  #   username: "admin"
-  #   password: "password"
