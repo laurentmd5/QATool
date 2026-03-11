@@ -56,6 +56,119 @@ window.resetBaseline = async () => {
   log('Baseline supprimée', 'warn');
 };
 
+// ─── OPENAPI FILE UPLOAD ──────────────────────────────────────────────────────
+// ❌ BUG FIX: Use window directly to ensure dynamic access from executor.js
+// (previously: let openApiFileContent; window.openApiFileContent = openApiFileContent; 
+//  was a static copy, not a reference — changes to local var never propagated to window!
+
+window.openApiFileContent  = null;   // Contenu du fichier
+window.openApiFileName     = null;   // Nom du fichier
+
+window.handleOpenApiFileSelect = (event) => {
+  const file = event.target.files[0];
+  if (file) loadOpenApiFile(file);
+};
+
+window.handleOpenApiFileDrop = (event) => {
+  event.preventDefault();
+  const zone = query('#openApiDropZone');
+  if (zone) {
+    zone.style.borderColor = 'var(--border2)';
+    zone.style.background  = 'var(--bg2)';
+  }
+  const file = event.dataTransfer?.files[0];
+  if (file) loadOpenApiFile(file);
+};
+
+function loadOpenApiFile(file) {
+  if (!file.name.match(/\.(json|yaml|yml)$/i)) {
+    log('Fichier invalide — formats acceptés : .json, .yaml, .yml', 'error');
+    return;
+  }
+
+  const reader = new FileReader();
+
+  reader.onload = (e) => {
+    const content = e.target.result;
+
+    // Validation JSON côté client (YAML validé côté serveur)
+    if (file.name.endsWith('.json')) {
+      try {
+        JSON.parse(content);
+      } catch(err) {
+        log(`JSON invalide : ${err.message}`, 'error');
+        return;
+      }
+    }
+
+    // Stocker le contenu directement sur window
+    window.openApiFileContent = content;
+    window.openApiFileName    = file.name;
+
+    // Désactiver le champ URL (priorité au fichier)
+    const urlInput = query('#openApiUrl');
+    if (urlInput) {
+      urlInput.value       = '';
+      urlInput.placeholder = 'URL désactivée — fichier chargé';
+      urlInput.disabled    = true;
+      urlInput.style.opacity = '0.4';
+    }
+
+    // Désactiver le bouton discover
+    const discoverBtn = query('#discoverBtn');
+    if (discoverBtn) {
+      discoverBtn.disabled      = true;
+      discoverBtn.style.opacity = '0.4';
+    }
+
+    // Afficher le nom du fichier
+    const info     = query('#openApiFileInfo');
+    const nameSpan = query('#openApiFileName');
+    if (info && nameSpan) {
+      nameSpan.textContent = `${file.name} (${(file.size / 1024).toFixed(1)} Ko)`;
+      info.style.display   = 'flex';
+    }
+
+    log(`Fichier chargé : ${file.name} (${(file.size / 1024).toFixed(1)} Ko)`, 'success');
+  };
+
+  reader.onerror = () => {
+    log('Impossible de lire le fichier', 'error');
+  };
+
+  reader.readAsText(file, 'utf-8');
+}
+
+window.clearOpenApiFile = () => {
+  window.openApiFileContent = null;
+  window.openApiFileName    = null;
+
+  // Réinitialiser l'input file
+  const fileInput = query('#openApiFileInput');
+  if (fileInput) fileInput.value = '';
+
+  // Cacher l'info fichier
+  const info = query('#openApiFileInfo');
+  if (info) info.style.display = 'none';
+
+  // Réactiver le champ URL
+  const urlInput = query('#openApiUrl');
+  if (urlInput) {
+    urlInput.disabled    = false;
+    urlInput.style.opacity = '1';
+    urlInput.placeholder = 'URL ou chemin (auto-discover si vide)';
+  }
+
+  // Réactiver le bouton discover
+  const discoverBtn = query('#discoverBtn');
+  if (discoverBtn) {
+    discoverBtn.disabled      = false;
+    discoverBtn.style.opacity = '1';
+  }
+
+  log('Fichier retiré', 'info');
+};
+
 // ─── TRENDS & HISTORY FUNCTIONS ──────────────────────────────────────────────
 window.loadTrendData = async () => {
   const url = query('#baseUrl').value.trim();

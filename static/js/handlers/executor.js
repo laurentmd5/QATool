@@ -675,6 +675,13 @@ export async function runOpenAPI() {
 
   if (!url) return alert('URL requise');
 
+  // ── Routing : fichier local OU URL ────────────────────────────────
+  if (window.openApiFileContent) {
+    await runOpenAPIWithFile(url, key, testMode, enrich);
+    return;
+  }
+
+  // ── Comportement existant (URL / auto-discover) ───────────────────
   clearResults();
   disableButtons(true);
   setStatus('running', 'OPENAPI');
@@ -740,4 +747,104 @@ export async function runOpenAPI() {
     disableButtons(false);
     es.close();
   };
+}
+
+// ── Run via upload fichier ─────────────────────────────────────────────────
+async function runOpenAPIWithFile(url, key, testMode, enrich) {
+  clearResults();
+  disableButtons(true);
+  setStatus('running', 'OPENAPI');
+  document.getElementById('rtab-steps').style.display = 'flex';
+  log(`Envoi du fichier ${window.openApiFileName || 'openapi.json'} au serveur...`, 'info');
+
+  let runCompleted = false;
+
+  try {
+    const formData = new FormData();
+    formData.append('url',       url);
+    formData.append('key',       key);
+    formData.append('test_mode', testMode);
+    formData.append('enrich',    String(enrich));
+    formData.append(
+      'spec_file',
+      new Blob([window.openApiFileContent], { type: 'application/json' }),
+      window.openApiFileName || 'openapi.json'
+    );
+
+    const response = await fetch('/run/openapi/file', {
+      method: 'POST',
+      body:   formData
+    });
+
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({ error: response.statusText }));
+      throw new Error(err.error || `HTTP ${response.status}`);
+    }
+
+    // ── Lire le flux SSE via ReadableStream ────────────────────────────
+    const reader  = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let   buffer  = '';
+    let   stepIdx = 0, totalSteps = 0;
+    let   allResults = [];
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop();
+
+      for (const chunk of chunks) {
+        if (!chunk.startsWith('data: ')) continue;
+        try {
+          const data = JSON.parse(chunk.slice(6));
+
+          if (data.type === 'spec_info') {
+            const info = data.info;
+            log(`📋 ${escHtml(info.title)} v${info.version} — ${info.endpoints_count} endpoints`, 'ai');
+          } else if (data.type === 'status') {
+            log(data.message, 'info');
+          } else if (data.type === 'plan') {
+            totalSteps = data.total;
+            setProgress(0, 'openapi');
+            log(`Plan OpenAPI: ${totalSteps} étapes (mode: ${testMode})`, 'ai');
+          } else if (data.type === 'step') {
+            stepIdx++;
+            setProgress((stepIdx/totalSteps)*100, 'openapi');
+            allResults.push(data.result);
+            addStepRow(data.result, stepIdx);
+            log(`[${stepIdx}/${totalSteps}] ${data.result.description} — ${data.result.message}`,
+                data.result.status === 'PASS' ? 'success' : 'error');
+          } else if (data.type === 'done') {
+            renderStandardStats(allResults);
+            showDownloadBar('openapi');
+            const passed = allResults.filter(r => r.status === 'PASS').length;
+            const ok = passed === allResults.length;
+            setStatus(ok ? 'done-ok' : 'done-fail', ok ? '✅ SUCCÈS' : '⚠️ RÉSULTATS');
+            log(ok ? 'Test OpenAPI réussi!' : 'Certains tests ont échoué', ok ? 'success' : 'warn');
+            switchResultTab('steps');
+            runCompleted = true;
+          } else if (data.type === 'error') {
+            log('Erreur OpenAPI: ' + data.message, 'error');
+            setStatus('idle', 'ERREUR');
+            runCompleted = true;
+          } else if (data.type === 'warning') {
+            log(data.message, 'warn');
+          }
+        } catch(e) {
+          log(`SSE parse error : ${e.message}`, 'warn');
+        }
+      }
+    }
+
+  } catch(err) {
+    if (!runCompleted) {
+      log(`Erreur upload : ${err.message}`, 'error');
+      setStatus('idle', 'ERREUR');
+    }
+  } finally {
+    disableButtons(false);
+  }
 }

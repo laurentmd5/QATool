@@ -149,10 +149,46 @@
     <!-- MODE: OPENAPI -->
     <div class="sidebar-section mode-content" id="mode-openapi">
       <div class="sidebar-label" style="margin-top:4px">Spec OpenAPI</div>
+      
+      <!-- URL input + Discover button -->
       <div style="display:flex; gap:8px; align-items:stretch;">
         <input type="text" id="openApiUrl" placeholder="URL ou chemin (auto-discover si vide)" style="flex:1; min-width:0; padding:6px; border:1px solid var(--border); border-radius:4px; font-size:11px">
         <button onclick="discoverOpenAPI()" id="discoverBtn" title="Auto-découvrir la spec" style="flex-shrink:0; padding:0 12px; border-radius:4px; background:var(--bg2); border:1px solid var(--border2); color:var(--teal); font-size:15px; cursor:pointer; transition:all 0.2s; display:flex; align-items:center; justify-content:center;" onmouseover="this.style.borderColor='var(--teal)'; this.style.background='rgba(0,212,170,0.08)'" onmouseout="this.style.borderColor='var(--border2)'; this.style.background='var(--bg2)'">🔍</button>
       </div>
+      
+      <!-- OU separator -->
+      <div style="display:flex; align-items:center; gap:8px; margin:10px 0; color:var(--fg2); font-size:0.85em">
+        <div style="flex:1; height:1px; background:var(--border)"></div>
+        <span>OU</span>
+        <div style="flex:1; height:1px; background:var(--border)"></div>
+      </div>
+      
+      <!-- File upload drop zone -->
+      <div id="openApiDropZone" style="border:2px dashed var(--border2); border-radius:6px; padding:16px; text-align:center; cursor:pointer; transition:all 0.2s; background:var(--bg2); color:var(--fg2)"
+           ondrop="handleOpenApiFileDrop(event)" ondragover="event.preventDefault(); event.currentTarget.style.borderColor='var(--green)'; event.currentTarget.style.background='rgba(0,230,118,0.05)'"
+           ondragleave="event.currentTarget.style.borderColor='var(--border2)'; event.currentTarget.style.background='var(--bg2)'"
+           onclick="document.getElementById('openApiFileInput').click()">
+        <div style="font-size:24px; margin-bottom:6px">📂</div>
+        <div style="font-size:0.95em; font-weight:500">Glisser un fichier ici</div>
+        <div style="font-size:0.8em; color:var(--fg3); margin-top:4px">openapi.json · openapi.yaml</div>
+      </div>
+      
+      <!-- Hidden file input -->
+      <input type="file" id="openApiFileInput" accept=".json,.yaml,.yml" 
+             onchange="handleOpenApiFileSelect(event)" 
+             style="display:none">
+      
+      <!-- File info display (shown when file is loaded) -->
+      <div id="openApiFileInfo" style="display:none; margin-top:10px; padding:8px; background:rgba(0,230,118,0.08); border:1px solid var(--green); border-radius:4px; font-size:0.85em">
+        <div style="display:flex; justify-content:space-between; align-items:center">
+          <div>
+            <div style="color:var(--green); font-weight:500">📄 Fichier chargé</div>
+            <div id="openApiFileName" style="color:var(--fg3); font-size:0.8em; margin-top:2px"></div>
+          </div>
+          <button onclick="clearOpenApiFile()" style="background:none; border:none; color:var(--fg3); cursor:pointer; font-size:16px; padding:0; width:24px; height:24px; display:flex; align-items:center; justify-content:center;">×</button>
+        </div>
+      </div>
+      
       <div id="specInfo" style="margin: 8px 0; font-size: 0.85em; color: #666; min-height:20px"></div>
       
       <div class="input-wrap">

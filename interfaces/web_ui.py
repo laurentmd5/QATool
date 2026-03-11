@@ -10,6 +10,7 @@ import json
 import threading
 import webbrowser
 import time
+import tempfile
 from typing import Optional
 from flask import Flask, request, Response, send_from_directory, send_file, jsonify
 
@@ -823,6 +824,175 @@ def run_openapi():
 
     return Response(generate(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ─── RUN OPENAPI FILE (UPLOAD SPEC) ────────────────────────────────────────────
+@app.route('/run/openapi/file', methods=['POST'])
+def run_openapi_file():
+    """
+    Variante de /run/openapi qui accepte un fichier spec uploadé
+    via multipart/form-data au lieu d'une URL.
+    Retourne le même flux SSE que /run/openapi.
+    """
+    url       = request.form.get('url', '').strip()
+    key       = request.form.get('key', '').strip() or os.environ.get("GEMINI_API_KEY", "")
+    test_mode = request.form.get('test_mode', 'standard')
+    enrich    = request.form.get('enrich', 'false').lower() == 'true'
+    spec_file = request.files.get('spec_file')
+
+    # Validations
+    if not url:
+        return jsonify({'error': 'Paramètre url manquant'}), 400
+    if not spec_file:
+        return jsonify({'error': 'Fichier spec_file manquant'}), 400
+
+    filename = spec_file.filename or 'spec.json'
+    ext      = os.path.splitext(filename)[1].lower() or '.json'
+
+    if ext not in ('.json', '.yaml', '.yml'):
+        return jsonify({'error': 'Format accepté : .json, .yaml, .yml'}), 400
+
+    # Sauvegarder le fichier dans un répertoire temporaire
+    tmp_fd, tmp_path = tempfile.mkstemp(suffix=ext)
+    try:
+        with os.fdopen(tmp_fd, 'wb') as tmp:
+            spec_file.save(tmp)
+
+        def generate():
+            try:
+                from core.openapi_parser import OpenAPIParser
+                from core.gemini_agent import GeminiAgent
+                from core.test_executor import TestExecutor
+                
+                parser = OpenAPIParser(url)
+                
+                # ─ 1. Chargement de la spec depuis le fichier temporaire ─────────
+                yield sse_event({"type": "status", "message": f"Chargement du fichier {filename}..."})
+                
+                try:
+                    spec_dict = parser.load_from_file(tmp_path)
+                except Exception as e:
+                    yield sse_event({"type": "error", "message": f"Spec invalide : {str(e)}"})
+                    return
+                
+                info = parser.get_info()
+                yield sse_event({"type": "spec_info", "info": info})
+                
+                # ─ 2. Génération du plan ────────────────────────────────────────
+                yield sse_event({
+                    "type": "status",
+                    "message": f"Génération du plan ({info['endpoints_count']} endpoints)..."
+                })
+                test_plan = parser.generate_test_plan(mode=test_mode)
+                
+                # ─ 3. Enrichissement Gemini (optionnel) ──────────────────────────
+                if enrich and key:
+                    yield sse_event({"type": "status", "message": "Enrichissement Gemini..."})
+                    try:
+                        agent = GeminiAgent(key)
+                        test_plan = agent.enrich_openapi_plan(test_plan, url)
+                    except Exception as e:
+                        yield sse_event({
+                            "type": "warning",
+                            "message": f"Enrichissement ignoré : {str(e)[:100]}"
+                        })
+                
+                steps = test_plan.get("steps", [])
+                yield sse_event({
+                    "type": "plan",
+                    "title": test_plan.get("scenario_title", "OpenAPI Tests"),
+                    "total": len(steps),
+                    "source": "openapi_file"
+                })
+                
+                # ─ 4. Exécution step par step ────────────────────────────────────
+                executor = TestExecutor(url)
+                
+                all_results = []
+                for i, step_def in enumerate(steps):
+                    try:
+                        result_obj = executor._execute_step(step_def)
+                        result = result_obj.to_dict()
+                        all_results.append(result)
+                        yield sse_event({"type": "step", "result": result})
+                    except Exception as e:
+                        yield sse_event({
+                            "type": "step",
+                            "result": {
+                                "step": i + 1,
+                                "description": step_def.get("description", "Unnamed step"),
+                                "status": "ERROR",
+                                "message": str(e)[:200],
+                                "duration_ms": 0
+                            }
+                        })
+                    time.sleep(0.05)
+                
+                # ─ 5. Analyse et done ──────────────────────────────────────────────
+                analysis = ""
+                try:
+                    if key:
+                        agent = GeminiAgent(key)
+                        analysis = agent.analyze_results(test_plan, all_results)
+                except Exception:
+                    pass
+                
+                passed = sum(1 for r in all_results if r.get("status") == "PASS")
+                
+                # Sauvegarder en historique
+                if history_db:
+                    try:
+                        summary = {
+                            "total": len(all_results),
+                            "passed": passed,
+                            "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
+                            "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+                            "success_rate": (passed / len(all_results) * 100) if all_results else 0,
+                        }
+                        history_db.save_run(
+                            "OPENAPI",
+                            url,
+                            f"{filename} ({info['endpoints_count']} endpoints)"[:100],
+                            0,
+                            summary
+                        )
+                    except Exception:
+                        pass  # Ignore history failures
+                
+                yield sse_event({
+                    "type": "done",
+                    "analysis": analysis,
+                    "summary": {
+                        "passed": passed,
+                        "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
+                        "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
+                        "total": len(all_results),
+                        "source": "openapi_file",
+                    }
+                })
+                
+            except Exception as e:
+                yield sse_event({"type": "error", "message": str(e)})
+            finally:
+                # Nettoyage systématique du fichier temporaire
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+
+        return Response(
+            generate(),
+            mimetype='text/event-stream',
+            headers={
+                'Cache-Control':    'no-cache',
+                'X-Accel-Buffering': 'no',
+                'Connection':        'keep-alive'
+            }
+        )
+
+    except Exception as e:
+        # Nettoyage si erreur avant le streaming
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        return jsonify({'error': str(e)}), 500
 
 
 # ─── REPORT DOWNLOAD ──────────────────────────────────────────────────────────
