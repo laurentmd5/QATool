@@ -171,7 +171,7 @@
         </label>
       </div>
       
-      <button class="exec-btn" style="background: var(--primary); margin-top: 12px; width:100%;" onclick="runOpenAPI()">
+      <button class="exec-btn" id="runOpenAPIBtn" style="background: var(--primary); margin-top: 12px; width:100%;" onclick="runOpenAPI()">
         ▶ Générer et Tester
       </button>
     </div>
@@ -191,7 +191,7 @@
               <option value="session">Session</option>
             </select>
           </div>
-          <div id="authFields" style="display:none;margin-top:8px" class="auth-input-wrap"></div>
+          <div id="authFields" style="margin-top:8px" class="auth-input-wrap"></div>
           <button onclick="saveAuthConfig()" style="width:100%;margin-top:8px;padding:6px;background:#3b82f6;color:white;border:none;border-radius:4px;cursor:pointer;font-size:11px">
             Sauvegarder Auth
           </button>

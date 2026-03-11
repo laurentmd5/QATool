@@ -12,6 +12,89 @@ export function initExecutionHandlers() {
   // Already handled in app.js via onclick handlers
 }
 
+// ─── AUTHENTICATION PARAMETER HELPER ──────────────────────────────────────────
+export function getAuthParam() {
+  try {
+    const authConfig = localStorage.getItem('auth_config');
+    if (!authConfig) return '';
+    
+    const parsed = JSON.parse(authConfig);
+    if (!parsed || parsed.type === 'none') return '';
+    
+    // Return URL-encoded JSON string
+    return encodeURIComponent(JSON.stringify(parsed));
+  } catch (e) {
+    console.error('Erreur lecture auth_config:', e);
+    return '';
+  }
+}
+
+// ─── DOWNLOAD REPORT FUNCTIONS ────────────────────────────────────────────────
+
+export function downloadReport(format) {
+  const url = document.getElementById('baseUrl')?.value?.trim() || '';
+  const mode = getState().currentMode || 'standard';
+  
+  if (!url) {
+    log('URL requise pour télécharger un rapport', 'warn');
+    return;
+  }
+  
+  const link = document.createElement('a');
+  link.href = `/download/report?url=${encodeURIComponent(url)}&mode=${encodeURIComponent(mode)}&format=${format}`;
+  link.download = `ekengue-report-${mode}.${format}`;
+  link.click();
+  
+  if (typeof log === 'function') {
+    log(`Téléchargement rapport ${format.toUpperCase()} lancé`, 'success');
+  }
+}
+
+export function showDownloadBar(mode) {
+  // Supprimer une barre existante
+  const existing = document.getElementById('downloadBar');
+  if (existing) existing.remove();
+  
+  const bar = document.createElement('div');
+  bar.id = 'downloadBar';
+  bar.style.cssText = [
+    'display:flex', 'gap:8px', 'padding:10px 14px',
+    'background:var(--bg1)', 'border:1px solid var(--border)',
+    'border-radius:8px', 'align-items:center', 'flex-wrap:wrap',
+    'margin-bottom:12px'
+  ].join(';');
+  
+  const label = `<span style="font:600 10px var(--mono);color:var(--text-muted);
+    letter-spacing:.1em;text-transform:uppercase;margin-right:8px">
+    📥 Télécharger :</span>`;
+  
+  const btnStyle = [
+    'padding:5px 12px', 'border-radius:6px', 'border:1px solid var(--border2)',
+    'background:var(--bg2)', 'color:var(--text)', 'font:600 10px var(--mono)',
+    'cursor:pointer', 'transition:all .2s'
+  ].join(';');
+  
+  const htmlBtn = `<button style="${btnStyle}" onclick="downloadReport('html')">HTML</button>`;
+  const jsonBtn = `<button style="${btnStyle}" onclick="downloadReport('json')">JSON</button>`;
+  const pdfBtn = mode === 'security'
+    ? `<button style="${btnStyle}" onclick="downloadReport('pdf')">PDF</button>`
+    : '';
+  
+  bar.innerHTML = label + htmlBtn + jsonBtn + pdfBtn;
+  
+  // Insérer en haut du panel overview, après statsRow
+  const statsRow = document.getElementById('statsRow');
+  if (statsRow && statsRow.parentNode) {
+    statsRow.parentNode.insertBefore(bar, statsRow.nextSibling);
+  } else {
+    // Fallback: insérer au début de emptyState
+    const emptyState = document.getElementById('emptyState');
+    if (emptyState && emptyState.parentNode) {
+      emptyState.parentNode.insertBefore(bar, emptyState);
+    }
+  }
+}
+
 function disableButtons(disabled) {
   [SELECTORS.runStandardBtn, SELECTORS.runSecurityBtn, SELECTORS.runSentinelBtn, '#runOpenAPIBtn'].forEach(sel => {
     const btn = query(sel);
@@ -31,6 +114,10 @@ function clearResults() {
   document.getElementById('badge-steps').textContent = '–';
   document.getElementById('badge-regressions').textContent = '–';
   document.getElementById('badge-vulns').textContent = '–';
+  
+  // Supprime la barre de téléchargement
+  const downloadBar = document.getElementById('downloadBar');
+  if (downloadBar) downloadBar.remove();
 }
 
 function addStepRow(r, idx) {
@@ -104,7 +191,9 @@ export async function runStandard() {
   const state = getState();
   if (state.eventSource) state.eventSource.close();
 
-  const es = new EventSource(`/run/standard?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&scenario=${encodeURIComponent(scenario)}`);
+  const authParam = getAuthParam();
+  const authQuery = authParam ? `&auth=${authParam}` : '';
+  const es = new EventSource(`/run/standard?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&scenario=${encodeURIComponent(scenario)}${authQuery}`);
   setState({ eventSource: es });
 
   let stepIdx = 0;
@@ -130,6 +219,7 @@ export async function runStandard() {
           data.result.status === 'PASS' ? 'success' : data.result.status === 'FAIL' ? 'error' : 'warn');
     } else if (data.type === 'done') {
       renderStandardStats(allResults);
+      showDownloadBar('standard');
       if (data.analysis) {
         document.getElementById('aiAnalysis').style.display = 'block';
         document.getElementById('aiAnalysisText').textContent = data.analysis;
@@ -317,7 +407,9 @@ export async function runSecurity() {
 
   // Choisir la route selon le mode
   const route = mode === 'v2' ? '/run/security-v2' : '/run/security';
-  const es = new EventSource(`${route}?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&desc=${encodeURIComponent(desc)}`);
+  const authParam = getAuthParam();
+  const authQuery = authParam ? `&auth=${authParam}` : '';
+  const es = new EventSource(`${route}?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&desc=${encodeURIComponent(desc)}${authQuery}`);
   setState({ eventSource: es });
 
   let checkIdx = 0, totalChecks = 0;
@@ -365,6 +457,7 @@ export async function runSecurity() {
       }
     } else if (data.type === 'done') {
       renderSecurityStats(data.score);
+      showDownloadBar('security');
       const vulnCount = allVulns.length;
       const status = vulnCount === 0 ? 'done-ok' : data.score.grade === 'F' ? 'done-fail' : 'done-warn';
       setStatus(status, `SCORE ${data.score.score}/100`);
@@ -474,7 +567,9 @@ export async function runSentinel() {
   const state = getState();
   if (state.eventSource) state.eventSource.close();
 
-  const es = new EventSource(`/run/sentinel?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&scenario=${encodeURIComponent(scenario)}`);
+  const authParam = getAuthParam();
+  const authQuery = authParam ? `&auth=${authParam}` : '';
+  const es = new EventSource(`/run/sentinel?url=${encodeURIComponent(url)}&key=${encodeURIComponent(key)}&scenario=${encodeURIComponent(scenario)}${authQuery}`);
   setState({ eventSource: es });
 
   let stepIdx = 0, totalSteps = 0;
@@ -496,6 +591,7 @@ export async function runSentinel() {
           data.result.status === 'PASS' ? 'success' : 'error');
     } else if (data.type === 'done') {
       renderSentinelStats(data.summary);
+      showDownloadBar('sentinel');
       renderRegressions(data.regressions);
       updateBaselineInfo(data.baseline_info);
 
@@ -576,6 +672,9 @@ export async function runOpenAPI() {
     url, key, spec_url: specUrl,
     test_mode: testMode, enrich: enrich.toString()
   });
+  
+  const authParam = getAuthParam();
+  if (authParam) params.append('auth', authParam);
 
   const es = new EventSource(`/run/openapi?${params}`);
   setState({ eventSource: es });
@@ -604,6 +703,7 @@ export async function runOpenAPI() {
           data.result.status === 'PASS' ? 'success' : 'error');
     } else if (data.type === 'done') {
       renderStandardStats(allResults);
+      showDownloadBar('openapi');
       const passed = allResults.filter(r => r.status === 'PASS').length;
       const ok = passed === allResults.length;
       setStatus(ok ? 'done-ok' : 'done-fail', ok ? '✅ SUCCÈS' : '⚠️ RÉSULTATS');

@@ -3,9 +3,10 @@
 /* ─────────────────────────────────────────────────────────────────────────── */
 
 import { initModeHandlers, switchMode } from './handlers/modes.js';
-import { runStandard, runSecurity, runSentinel, discoverOpenAPI, runOpenAPI } from './handlers/executor.js';
+import { runStandard, runSecurity, runSentinel, discoverOpenAPI, runOpenAPI, downloadReport, showDownloadBar, getAuthParam } from './handlers/executor.js';
 import { log, clearLogs } from './modules/logger.js';
 import { switchResultTab } from './modules/ui.js';
+import { getCurrentMode } from './modules/state.js';
 import { query } from './utils/helpers.js';
 
 // ─── EXPOSE FUNCTIONS GLOBALLY FOR ONCLICK HANDLERS ────────────────────────
@@ -40,6 +41,12 @@ window.runSecurity = runSecurity;
 window.runSentinel = runSentinel;
 window.discoverOpenAPI = discoverOpenAPI;
 window.runOpenAPI = runOpenAPI;
+
+// State tracking & report download
+window.getCurrentMode = getCurrentMode;
+window.downloadReport = downloadReport;
+window.showDownloadBar = showDownloadBar;
+window.getAuthParam = getAuthParam;
 
 window.resetBaseline = async () => {
   const url = query('#baseUrl').value.trim();
@@ -91,13 +98,72 @@ window.loadTrendData = async () => {
 };
 
 window.saveAuthConfig = () => {
-  const authType = query('#authType')?.value || 'none';
-  const config = { type: authType };
+  const type = query('#authType')?.value || 'none';
+  const config = { type };
+  
+  if (type === 'jwt') {
+    config.token = query('#authJwtToken')?.value || '';
+  } else if (type === 'api_key') {
+    config.api_key = query('#authApiKey')?.value || '';
+    config.header = query('#authApiKeyHeader')?.value || 'X-API-Key';
+  } else if (type === 'basic') {
+    config.username = query('#authBasicUser')?.value || '';
+    config.password = query('#authBasicPass')?.value || '';
+  } else if (type === 'session') {
+    config.login_url = query('#authLoginUrl')?.value || '';
+    config.username = query('#authSessionUser')?.value || '';
+    config.password = query('#authSessionPass')?.value || '';
+  }
   
   // Store in local storage (not fully secure but acceptable for demo)
   localStorage.setItem('auth_config', JSON.stringify(config));
-  log('Configuration d\'auth sauvegardée', 'info');
+  log('Configuration d\'auth sauvegardée (' + type + ')', 'success');
 };
+
+function updateAuthFields(type) {
+  const container = query('#authFields');
+  if (!container) return;
+  
+  container.innerHTML = '';
+  
+  const style = `
+    width:100%; padding:7px 10px; margin-top:6px;
+    background:var(--bg2); border:1px solid var(--border2);
+    border-radius:6px; color:var(--text); font-family:var(--mono);
+    font-size:11px; outline:none;
+  `;
+  
+  if (type === 'jwt') {
+    container.innerHTML = `
+      <input id="authJwtToken" type="password" placeholder="Token JWT (Bearer ...)"
+        style="${style}">
+    `;
+  } else if (type === 'api_key') {
+    container.innerHTML = `
+      <input id="authApiKey" type="password" placeholder="Valeur de la clé API"
+        style="${style}">
+      <input id="authApiKeyHeader" type="text" placeholder="Nom du header (ex: X-API-Key)"
+        style="${style} margin-top:4px;">
+    `;
+  } else if (type === 'basic') {
+    container.innerHTML = `
+      <input id="authBasicUser" type="text" placeholder="Nom d'utilisateur"
+        style="${style}">
+      <input id="authBasicPass" type="password" placeholder="Mot de passe"
+        style="${style} margin-top:4px;">
+    `;
+  } else if (type === 'session') {
+    container.innerHTML = `
+      <input id="authLoginUrl" type="text" placeholder="URL de login (ex: /auth/login)"
+        style="${style}">
+      <input id="authSessionUser" type="text" placeholder="Nom d'utilisateur"
+        style="${style} margin-top:4px;">
+      <input id="authSessionPass" type="password" placeholder="Mot de passe"
+        style="${style} margin-top:4px;">
+    `;
+  }
+  // type === 'none' → container reste vide
+}
 
 function renderTrendChart(trend, metric) {
   const canvas = query('#trendChart');
@@ -271,6 +337,45 @@ function initializeApp() {
   const execBtn = query('#runStandardBtn');
   if (execBtn) {
     execBtn.addEventListener('click', closeSidebarOnItem);
+  }
+  
+  // Authentication type change listener
+  const authTypeSelect = query('#authType');
+  if (authTypeSelect) {
+    authTypeSelect.addEventListener('change', function() {
+      updateAuthFields(this.value);
+    });
+  }
+  
+  // Restore auth config from localStorage
+  const saved = localStorage.getItem('auth_config');
+  if (saved) {
+    try {
+      const cfg = JSON.parse(saved);
+      const sel = query('#authType');
+      if (sel && cfg.type) {
+        sel.value = cfg.type;
+        updateAuthFields(cfg.type);
+        
+        // Restore field values
+        if (cfg.type === 'jwt' && cfg.token) {
+          const tokInput = query('#authJwtToken');
+          if (tokInput) tokInput.value = cfg.token;
+        } else if (cfg.type === 'api_key') {
+          if (cfg.api_key) query('#authApiKey').value = cfg.api_key;
+          if (cfg.header) query('#authApiKeyHeader').value = cfg.header;
+        } else if (cfg.type === 'basic') {
+          if (cfg.username) query('#authBasicUser').value = cfg.username;
+          if (cfg.password) query('#authBasicPass').value = cfg.password;
+        } else if (cfg.type === 'session') {
+          if (cfg.login_url) query('#authLoginUrl').value = cfg.login_url;
+          if (cfg.username) query('#authSessionUser').value = cfg.username;
+          if (cfg.password) query('#authSessionPass').value = cfg.password;
+        }
+      }
+    } catch(e) {
+      console.error('Erreur parsing auth config:', e);
+    }
   }
   
   // Welcome log

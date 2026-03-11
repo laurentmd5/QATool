@@ -10,7 +10,8 @@ import json
 import threading
 import webbrowser
 import time
-from flask import Flask, request, Response, send_from_directory, jsonify
+from typing import Optional
+from flask import Flask, request, Response, send_from_directory, send_file, jsonify
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -40,7 +41,23 @@ def sse_event(data: dict) -> str:
     return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
-# ─── DASHBOARD ────────────────────────────────────────────────────────────────
+def get_auth_config() -> Optional[dict]:
+    """Extrait et parse le paramètre 'auth' depuis les query params."""
+    try:
+        auth_param = request.args.get("auth", "").strip()
+        if not auth_param:
+            return None
+        
+        auth_config = json.loads(auth_param)
+        if isinstance(auth_config, dict) and auth_config.get("type") != "none":
+            return auth_config
+        
+        return None
+    except (json.JSONDecodeError, ValueError) as e:
+        print(f"Erreur parsing auth_config: {e}")
+        return None
+
+
 @app.route("/")
 def index():
     return send_from_directory(STATIC_DIR, "index.html")
@@ -52,6 +69,7 @@ def run_standard():
     base_url = request.args.get("url", "").strip()
     api_key = request.args.get("key", "").strip() or os.environ.get("GEMINI_API_KEY", "")
     scenario = request.args.get("scenario", "").strip()
+    auth_config = get_auth_config()
 
     def generate():
         try:
@@ -67,7 +85,20 @@ def run_standard():
             })
 
             # 2. Exécution step par step
-            executor = TestExecutor(base_url)
+            executor = TestExecutor(base_url, auth_config=auth_config)
+            
+            # Auth si configurée
+            if auth_config:
+                try:
+                    auth_report = executor.authenticate()
+                    if auth_report:
+                        yield sse_event({"type": "auth", "report": auth_report})
+                except Exception as e:
+                    yield sse_event({
+                        "type": "warning",
+                        "message": f"Authentification : {str(e)[:100]}"
+                    })
+            
             all_results = []
 
             for i, step_def in enumerate(steps):
@@ -127,6 +158,7 @@ def run_security():
     base_url = request.args.get("url", "").strip()
     api_key = request.args.get("key", "").strip() or os.environ.get("GEMINI_API_KEY", "")
     app_desc = request.args.get("desc", "").strip()
+    auth_config = get_auth_config()
 
     def generate():
         # Vérifier que la clé API est fournie
@@ -228,6 +260,7 @@ def run_security():
 @app.route("/run/security-v2")
 def run_security_v2():
     base_url = request.args.get("url", "").strip()
+    auth_config = get_auth_config()
 
     def generate():
         try:
@@ -326,6 +359,7 @@ def run_sentinel():
     base_url = request.args.get("url", "").strip()
     api_key = request.args.get("key", "").strip() or os.environ.get("GEMINI_API_KEY", "")
     scenario = request.args.get("scenario", "").strip()
+    auth_config = get_auth_config()
 
     def generate():
         try:
@@ -789,6 +823,82 @@ def run_openapi():
 
     return Response(generate(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ─── REPORT DOWNLOAD ──────────────────────────────────────────────────────────
+@app.route("/download/report")
+def download_report():
+    """Télécharger un rapport en HTML, JSON, ou PDF."""
+    url = request.args.get('url', '').strip()
+    mode = request.args.get('mode', 'standard').strip()
+    fmt = request.args.get('format', 'html').strip()
+    run_id = request.args.get('run_id', '').strip()
+    
+    if not url:
+        return jsonify({'error': "Paramètre 'url' obligatoire"}), 400
+    
+    # Récupérer les résultats du dernier run depuis HistoryDB
+    if not history_db:
+        return jsonify({'error': 'Base historique non disponible'}), 503
+    
+    # Récupérer le dernier run
+    run_history = history_db.get_history(url, mode if mode != 'security' else 'SECURITY', limit=1)
+    
+    if not run_history or len(run_history) == 0:
+        return jsonify({'error': 'Aucun rapport disponible'}), 404
+    
+    run_data = run_history[0]
+    
+    try:
+        from core.reporter import Reporter
+        from core.pdf_reporter import PDFReporter
+        
+        reporter = Reporter()
+        
+        if fmt == 'pdf':
+            # PDF disponible uniquement pour sécurité
+            if mode != 'security':
+                return jsonify({'error': 'Format PDF disponible uniquement pour audits sécurité'}), 400
+            
+            pdf_reporter = PDFReporter()
+            filepath = pdf_reporter.generate(run_data)
+            if filepath and os.path.exists(filepath):
+                return send_file(
+                    filepath,
+                    as_attachment=True,
+                    download_name=f'ekengue-audit-{mode}-{run_data.get("run_at", "report")[:10]}.pdf',
+                    mimetype='application/pdf'
+                )
+            else:
+                return jsonify({'error': 'Erreur génération PDF'}), 500
+        
+        elif fmt == 'json':
+            # Retourner les données brutes en JSON
+            response = jsonify(run_data)
+            response.headers['Content-Disposition'] = f'attachment; filename=ekengue-report-{mode}-{run_data.get("run_at", "report")[:10]}.json'
+            return response, 200
+        
+        else:  # html (défaut)
+            # Générer HTML
+            html_content = reporter.generate_html(
+                {
+                    'scenario_title': f'Rapport {mode.upper()} - {url}',
+                    'url': url,
+                    'timestamp': run_data.get('run_at', ''),
+                },
+                run_data.get('all_results', [])
+            )
+            
+            # Retourner directement le contenu HTML
+            return html_content, 200, {
+                'Content-Type': 'text/html; charset=utf-8',
+                'Content-Disposition': f'attachment; filename=ekengue-report-{mode}-{run_data.get("run_at", "report")[:10]}.html'
+            }
+    
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return jsonify({'error': f'Erreur génération rapport: {str(e)}'}), 500
 
 
 # ─── LAUNCH ───────────────────────────────────────────────────────────────────

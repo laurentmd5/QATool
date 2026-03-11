@@ -22,6 +22,8 @@
   --text: #c8d6e5;
   --text-dim: #5a7a9a;
   --text-muted: #344a62;
+  --text-bright: #e8f4ff;   /* Texte très lumineux (titres, labels graphiques) */
+  --text-code: #a8d8b0;     /* Texte dans blocs de code (vert pâle lisible) */
   
   --mono: 'JetBrains Mono', monospace;
   --sans: 'DM Sans', sans-serif;
