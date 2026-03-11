@@ -111,9 +111,9 @@ function clearResults() {
   document.getElementById('progressSection').style.display = 'none';
   document.getElementById('aiAnalysis').style.display = 'none';
   document.getElementById('emptyState').style.display = 'flex';
-  document.getElementById('badge-steps').textContent = '–';
-  document.getElementById('badge-regressions').textContent = '–';
-  document.getElementById('badge-vulns').textContent = '–';
+  document.getElementById('badge-steps').style.display = 'none';
+  document.getElementById('badge-regressions').style.display = 'none';
+  document.getElementById('badge-vulns').style.display = 'none';
   
   // Supprime la barre de téléchargement
   const downloadBar = document.getElementById('downloadBar');
@@ -144,7 +144,11 @@ function addStepRow(r, idx) {
     <td style="font-size:11px;color:var(--text-dim);max-width:220px;overflow:hidden;text-overflow:ellipsis">${escHtml(r.message||'')}</td>
     <td><span class="ms-tag">${r.duration_ms||0}</span></td>`;
   tbody.appendChild(tr);
-  document.getElementById('badge-steps').textContent = tbody.rows.length;
+  const badgeSteps = document.getElementById('badge-steps');
+  if (tbody.rows.length > 0) {
+    badgeSteps.textContent = tbody.rows.length;
+    badgeSteps.style.display = 'inline-flex';
+  }
 }
 
 function renderStandardStats(results) {
@@ -260,7 +264,11 @@ function addVulnRow(r, idx) {
     <td style="font-size:10px;color:var(--red);font-family:var(--mono);max-width:180px">${escHtml(r.vuln_details||r.message||'')}</td>`;
   tbody.appendChild(tr);
   const count = tbody.rows.length;
-  document.getElementById('badge-vulns').textContent = count;
+  const badgeVulns = document.getElementById('badge-vulns');
+  if (count > 0) {
+    badgeVulns.textContent = count;
+    badgeVulns.style.display = 'inline-flex';
+  }
 }
 
 function addFixRow(fix) {
@@ -336,7 +344,12 @@ ${code}
   `;
   
   container.appendChild(fixEl);
-  document.getElementById('badge-fixes').textContent = (container.querySelectorAll('.fix-card').length);
+  const fixCount = container.querySelectorAll('.fix-card').length;
+  const badgeFixes = document.getElementById('badge-fixes');
+  badgeFixes.textContent = fixCount;
+  if (fixCount > 0) {
+    badgeFixes.style.display = 'inline-flex';
+  }
 }
 
 function renderSecurityStats(score) {
@@ -518,13 +531,16 @@ function renderSentinelStats(summary) {
 
 function renderRegressions(regressions) {
   const container = document.getElementById('regressionsContent');
+  const badgeRegressions = document.getElementById('badge-regressions');
+  
   if (!regressions || regressions.length === 0) {
     container.innerHTML = '<div class="empty-state"><div class="empty-icon">🟢</div><div class="empty-text">Aucune régression détectée</div><div class="empty-sub">Votre application se comporte comme la baseline</div></div>';
-    document.getElementById('badge-regressions').textContent = '0';
+    badgeRegressions.style.display = 'none';
     return;
   }
 
-  document.getElementById('badge-regressions').textContent = regressions.length;
+  badgeRegressions.textContent = regressions.length;
+  badgeRegressions.style.display = 'inline-flex';
   const list = document.createElement('div');
   list.className = 'regression-list';
 

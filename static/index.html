@@ -111,7 +111,7 @@
             <input type="radio" name="secFormat" value="html" checked> HTML
           </label>
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:11px">
-            <input type="radio" name="secFormat" value="pdf"> PDF 📄
+            <input type="radio" name="secFormat" value="pdf"> PDF 
           </label>
         </div>
       </div>
@@ -149,9 +149,9 @@
     <!-- MODE: OPENAPI -->
     <div class="sidebar-section mode-content" id="mode-openapi">
       <div class="sidebar-label" style="margin-top:4px">Spec OpenAPI</div>
-      <div style="display:flex; gap:8px;">
-        <input type="text" id="openApiUrl" placeholder="URL ou chemin (auto-discover si vide)" style="flex:1; padding:6px; border:1px solid var(--border); border-radius:4px; font-size:11px">
-        <button onclick="discoverOpenAPI()" id="discoverBtn" style="padding:6px 8px; background:var(--primary); color:white; border:none; border-radius:4px; cursor:pointer; font-size:11px">🔍</button>
+      <div style="display:flex; gap:8px; align-items:stretch;">
+        <input type="text" id="openApiUrl" placeholder="URL ou chemin (auto-discover si vide)" style="flex:1; min-width:0; padding:6px; border:1px solid var(--border); border-radius:4px; font-size:11px">
+        <button onclick="discoverOpenAPI()" id="discoverBtn" title="Auto-découvrir la spec" style="flex-shrink:0; padding:0 12px; border-radius:4px; background:var(--bg2); border:1px solid var(--border2); color:var(--teal); font-size:15px; cursor:pointer; transition:all 0.2s; display:flex; align-items:center; justify-content:center;" onmouseover="this.style.borderColor='var(--teal)'; this.style.background='rgba(0,212,170,0.08)'" onmouseout="this.style.borderColor='var(--border2)'; this.style.background='var(--bg2)'">🔍</button>
       </div>
       <div id="specInfo" style="margin: 8px 0; font-size: 0.85em; color: #666; min-height:20px"></div>
       
@@ -171,7 +171,7 @@
         </label>
       </div>
       
-      <button class="exec-btn" id="runOpenAPIBtn" style="background: var(--primary); margin-top: 12px; width:100%;" onclick="runOpenAPI()">
+      <button class="exec-btn openapi" id="runOpenAPIBtn" style="margin-top: 12px; width:100%;" onclick="runOpenAPI()">
         ▶ Générer et Tester
       </button>
     </div>
@@ -208,19 +208,19 @@
     <div class="result-tabs">
       <div class="result-tab active" onclick="switchResultTab('overview')" id="rtab-overview">Vue d'ensemble</div>
       <div class="result-tab" onclick="switchResultTab('steps')" id="rtab-steps">
-        Étapes <span class="tab-badge ok" id="badge-steps">–</span>
+        Étapes <span class="tab-badge ok" id="badge-steps" style="display:none"></span>
       </div>
       <div class="result-tab" onclick="switchResultTab('trends')" id="rtab-trends">
         📈 Tendances
       </div>
       <div class="result-tab" onclick="switchResultTab('regressions')" id="rtab-regressions" style="display:none">
-        Régressions <span class="tab-badge reg" id="badge-regressions">–</span>
+        Régressions <span class="tab-badge reg" id="badge-regressions" style="display:none"></span>
       </div>
       <div class="result-tab" onclick="switchResultTab('vulns')" id="rtab-vulns" style="display:none">
-        Vulnérabilités <span class="tab-badge vuln" id="badge-vulns">–</span>
+        Vulnérabilités <span class="tab-badge vuln" id="badge-vulns" style="display:none"></span>
       </div>
       <div class="result-tab" onclick="switchResultTab('fixes')" id="rtab-fixes" style="display:none">
-        Fixes <span class="tab-badge fix" id="badge-fixes">–</span>
+        Fixes <span class="tab-badge fix" id="badge-fixes" style="display:none"></span>
       </div>
       <div class="result-tab" onclick="switchResultTab('logs')" id="rtab-logs">Logs</div>
     </div>

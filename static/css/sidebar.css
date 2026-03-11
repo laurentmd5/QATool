@@ -176,6 +176,17 @@
   background: #9c6ffa15; 
 }
 
+.mode-tab.active-openapi {
+  color: var(--green);
+  border-color: var(--green);
+  background: var(--green-dim);
+}
+
+.mode-tab.active-openapi:hover {
+  background: var(--green-dim);
+  opacity: 0.9;
+}
+
 .mode-content { 
   display: none; 
 }

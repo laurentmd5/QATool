@@ -11,6 +11,8 @@ export function initModeHandlers() {
   query(SELECTORS.tabStandard).addEventListener('click', () => switchMode('standard'));
   query(SELECTORS.tabSecurity).addEventListener('click', () => switchMode('security'));
   query(SELECTORS.tabSentinel).addEventListener('click', () => switchMode('sentinel'));
+  const tabOpenAPI = query('#tab-openapi');
+  if (tabOpenAPI) tabOpenAPI.addEventListener('click', () => switchMode('openapi'));
 }
 
 export function switchMode(mode) {
@@ -40,6 +42,15 @@ export function switchMode(mode) {
     showResultTab('overview', true);
     showResultTab('steps', false);
     showResultTab('regressions', true);
+    showResultTab('vulns', false);
+    showResultTab('logs', true);
+    setCurrentTab('overview');
+    switchResultTab('overview');
+  }
+  else if (mode === 'openapi') {
+    showResultTab('overview', true);
+    showResultTab('steps', true);
+    showResultTab('regressions', false);
     showResultTab('vulns', false);
     showResultTab('logs', true);
     setCurrentTab('overview');

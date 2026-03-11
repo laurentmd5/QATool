@@ -30,6 +30,12 @@
   color: white;
 }
 
+.exec-btn.openapi {
+  background: linear-gradient(135deg, #059669, #00d084);
+  color: white;
+  box-shadow: 0 0 12px rgba(0, 230, 118, 0.25);
+}
+
 .exec-btn:hover { 
   opacity: 0.85; 
   transform: translateY(-1px); 
