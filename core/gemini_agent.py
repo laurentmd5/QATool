@@ -199,6 +199,10 @@ Génère un rapport de 3-4 phrases maximum avec :
         Enrichit un plan de test généré par OpenAPIParser avec des cas d'erreur
         intelligents, tests d'authentification et vérifications pertinentes.
         
+        IMPORTANT: Chaque étape doit être AUTONOME et COMPLÈTE (pas de REQUEST orpheline
+        suivie d'une CHECK_STATUS séparée). Les vérifications doivent être intégrées
+        dans chaque step de requête via les champs expected_status et expected_type.
+        
         Utilisé optionnellement après OpenAPIParser.generate_test_plan() pour
         générer des tests plus complets au-delà du simple happy path.
         
@@ -210,32 +214,71 @@ Génère un rapport de 3-4 phrases maximum avec :
             dict: Plan enrichi avec étapes supplémentaires (même format)
         """
         if not self.is_configured():
-            # Si pas d'API key, retourner le plan tel quel
             return plan
         
-        prompt = f"""Tu es un expert en tests QA. 
-        
-Voici un plan de test généré automatiquement depuis une spec OpenAPI pour l'API {base_url}.
-Le plan est très basique (happy path seulement).
+        prompt = f"""Tu es un expert en tests QA pour API REST.
 
-Plan actuel :
+Voici un plan de test généré depuis une spec OpenAPI pour {base_url}:
 {json.dumps(plan, indent=2, ensure_ascii=False)[:2000]}
 
-ENRICHIS ce plan en ajoutant, pour 3-4 groupes d'endpoints:
-1. UN test avec une valeur invalide (400 attendu) — ex: email mal formé, nombre négatif
-2. UN test d'authentification manquante (401 attendu) — si l'endpoint est protégé
-3. UNE vérification de contenu pertinente sur la réponse — structure JSON validée
+🚨 RÈGLE CRITIQUE — Chaque étape doit être AUTONOME ET COMPLÈTE :
+
+❌ NE JAMAIS générer deux étapes séparées :
+  - Step N: REQUEST (GET, POST, etc.)
+  - Step N+1: CHECK_STATUS (vérifier le code HTTP)
+
+✅ TOUJOURS générer des étapes autonomes avec vérifications INTÉGRÉES :
+  {{
+    "step": N,
+    "action": "GET_REQUEST",
+    "endpoint": "/api/v1/users",
+    "expected_status": 200,
+    "expected_type": "array",
+    "description": "List all users — GET /api/v1/users → expect 200 + array"
+  }}
+
+📋 Pour chaque endpoint, enrichis avec 1-2 étapes supplémentaires :
+
+1. CAS D'ERREUR avec données invalides (attendu: 400) :
+   {{
+    "step": X,
+    "action": "POST_REQUEST",
+    "endpoint": "/api/v1/users",
+    "body": {{"email": "invalid-email", "password": "short"}},
+    "expected_status": 400,
+    "description": "Create user with invalid data — expect 400 (validation error)"
+   }}
+
+2. TEST D'AUTHENTIFICATION (si endpoint protégé, attendu: 401) :
+   {{
+    "step": Y,
+    "action": "GET_REQUEST",
+    "endpoint": "/api/v1/profile",
+    "skip_auth": true,
+    "expected_status": 401,
+    "description": "Access protected endpoint without auth — expect 401"
+   }}
+
+3. MODIFICATIONS avec PATCH (si applicable) :
+   {{
+    "step": Z,
+    "action": "PATCH_REQUEST",
+    "endpoint": "/api/v1/users/1",
+    "body": {{"status": "inactive"}},
+    "expected_status": 200,
+    "description": "Update user status via PATCH — expect 200"
+   }}
 
 Règles STRICTES :
+- Utilise UNIQUEMENT les actions: GET_REQUEST, POST_REQUEST, PUT_REQUEST, DELETE_REQUEST, PATCH_REQUEST
+- CHAQUE requête doit avoir expected_status (int: 200, 201, 400, 401, 404, 500, etc.)
+- Si réponse tableau: ajoute "expected_type": "array"
+- Si réponse JSON object: ajoute "expected_type": "object"
+- NE CRÉE JAMAIS de steps CHECK_STATUS, CHECK_JSON, CHECK_JSON_ARRAY orphelines
+- Incrémente les numéros 'step' correctement (partir du dernier step du plan)
 - CONSERVE EXACTEMENT le même format JSON
-- Ajoute les steps NOUVEAUX à la liste 'steps' existante
-- NE DUPLIQUE PAS les steps déjà présents
-- Incrémente les numéros 'step' correctement (dernier step + 1, +2, etc.)
-- Chaque nouveau step doit avoir les champs: step, action, description, expected
-- Utilise UNIQUEMENT les actions autorisées : GET_REQUEST, POST_REQUEST, CHECK_STATUS, CHECK_JSON_KEY, etc.
-- NE MODIFIE PAS le champ "source": "openapi"
-
-Retourne UNIQUEMENT du JSON valide, sans markdown ni commentaires."""
+- NE MODIFIE PAS source, spec_info, scenario_title
+- Retourne du JSON valide uniquement, sans markdown"""
 
         try:
             client = self._get_client()
@@ -245,24 +288,20 @@ Retourne UNIQUEMENT du JSON valide, sans markdown ni commentaires."""
             )
             raw_text = response.text.strip()
             
-            # Nettoyer la réponse si elle contient du markdown
+            # Nettoyer si markdown
             if raw_text.startswith("```"):
                 lines = raw_text.split("\n")
                 raw_text = "\n".join(lines[1:-1])
             
             enriched_plan = json.loads(raw_text)
             
-            # Validation: vérifier que 'steps' existe et que la structure est correcte
             if "steps" not in enriched_plan:
                 enriched_plan["steps"] = plan.get("steps", [])
             
-            # Préserver les métadonnées originales
             enriched_plan["source"] = plan.get("source", "openapi")
             enriched_plan["spec_info"] = plan.get("spec_info", {})
             
             return enriched_plan
             
         except (json.JSONDecodeError, Exception) as e:
-            # Si l'enrichissement échoue, retourner le plan original
-            # (pas de rupture du flux)
             return plan

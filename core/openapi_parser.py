@@ -132,6 +132,60 @@ class OpenAPIParser:
     
     # ── Chargement ────────────────────────────────────────────────────────────
     
+    def load(self, spec_url: str) -> Dict[str, Any]:
+        """
+        Charge une spec OpenAPI de manière intelligente.
+        
+        Gère 3 cas :
+          1. URL absolue (http:// ou https://)
+             → Télécharge directement depuis cette URL
+          2. Chemin relatif (commence par / en l'absence de http)
+             → Combine avec self.base_url pour former une URL complète
+          3. Chemin fichier local
+             → Charge depuis le disque si le fichier existe
+        
+        Args:
+            spec_url: URL absolue, chemin relatif, ou chemin fichier local
+            
+        Returns:
+            Dict de la spec chargée
+            
+        Raises:
+            OpenAPILoadError si ne peut pas charger
+            FileNotFoundError si chemin invalide
+        """
+        import os
+        
+        # CAS 1 — URL absolue (http:// ou https://)
+        if spec_url.startswith(('http://', 'https://')):
+            return self.load_from_url(spec_url)
+        
+        # CAS 2 — Chemin relatif (commence par /)
+        # Combiner avec base_url pour former une URL complète
+        if spec_url.startswith('/') and self.base_url:
+            full_url = urljoin(self.base_url, spec_url)
+            try:
+                return self.load_from_url(full_url)
+            except OpenAPILoadError as e:
+                # Si le chargement HTTP échoue ET le fichier existe localement,
+                # essayer comme fichier local
+                if os.path.exists(spec_url):
+                    return self.load_from_file(spec_url)
+                raise e
+        
+        # CAS 3 — Chemin fichier local (doit exister sur le disque)
+        if os.path.exists(spec_url):
+            return self.load_from_file(spec_url)
+        
+        # Aucun cas ne correspond → erreur claire
+        raise OpenAPILoadError(
+            f"Spec introuvable: '{spec_url}'. "
+            f"Fournissez :"
+            f"\n  - Une URL absolue (http://...)"
+            f"\n  - Un chemin relatif avec base_url configurée"
+            f"\n  - Un chemin fichier local valide ({spec_url})"
+        )
+    
     def auto_discover(self) -> Optional[str]:
         """
         Tente de découvrir automatiquement la spec OpenAPI.
@@ -199,10 +253,18 @@ class OpenAPIParser:
             self._spec_version = "2.0" if "swagger" in self._spec else "3.0"
             return self._spec
             
+        except requests.exceptions.ConnectionError as e:
+            raise OpenAPILoadError(f"Impossible de joindre le serveur à {url}: {str(e)[:100]}")
+        except requests.exceptions.Timeout:
+            raise OpenAPILoadError(f"Timeout en tentant de charger {url} (> 10 secondes)")
+        except requests.exceptions.HTTPError as e:
+            if hasattr(e, 'response'):
+                raise OpenAPILoadError(f"Erreur HTTP {e.response.status_code} de {url}")
+            raise OpenAPILoadError(f"Erreur HTTP: {e}")
         except requests.RequestException as e:
             raise OpenAPILoadError(f"Erreur réseau: {e}")
         except (json.JSONDecodeError, yaml.YAMLError) as e:
-            raise OpenAPILoadError(f"Erreur parsing: {e}")
+            raise OpenAPILoadError(f"Erreur parsing la réponse de {url}: {str(e)[:100]}")
     
     def load_from_file(self, filepath: str) -> Dict[str, Any]:
         """
@@ -464,14 +526,42 @@ class OpenAPIParser:
                 schema = ep["request_body"].get("schema", {})
                 request_body_data = self._generate_test_data(schema)
             
+            # ─ Déterminer les étapes de vérification ──────────────────────
+            expected_status = self._get_expected_status(ep)
+            
+            success_response = ep["responses"].get(str(expected_status), {})
+            if self._spec_version == "3.0":
+                content = success_response.get("content", {})
+                response_schema = content.get("application/json", {}).get("schema", {})
+            else:
+                response_schema = success_response.get("schema", {})
+            
+            # Déterminer le type de réponse attendu
+            expected_type = None
+            expected_keys = []
+            if response_schema:
+                expected_type = response_schema.get("type")
+                if expected_type == "object":
+                    expected_keys = response_schema.get("required", [])
+            
+            # ─ GÉNÉRER UNE SEULE ÉTAPE AUTONOME (pas REQUEST + CHECK séparées) ──
             step_request = {
                 "step": step_num,
                 "action": f"{method}_REQUEST",
                 "endpoint": concrete_path,
                 "description": f"{method} {path} — {summary}",
-                "expected": f"HTTP {self._get_expected_status(ep)} avec réponse valide",
+                "expected_status": expected_status,
                 "requires_auth": bool(ep["security"]),
             }
+            
+            # Ajouter expected_type si applicable
+            if expected_type == "array":
+                step_request["expected_type"] = "array"
+                step_request["description"] += " → expect array"
+            elif expected_type == "object" and expected_keys:
+                step_request["expected_type"] = "object"
+                step_request["expected_keys"] = expected_keys
+                step_request["description"] += f" → expect object with keys: {', '.join(expected_keys)}"
             
             if request_body_data:
                 step_request["body"] = request_body_data
@@ -479,49 +569,11 @@ class OpenAPIParser:
             steps.append(step_request)
             step_num += 1
             
-            # ─ 2. CHECK_STATUS pour le code réussi ──────────────────────────
-            
-            expected_status = self._get_expected_status(ep)
-            steps.append({
-                "step": step_num,
-                "action": "CHECK_STATUS",
-                "expected_status": expected_status,
-                "description": f"Vérifier HTTP {expected_status}",
-            })
-            step_num += 1
-            
-            # ─ 3. CHECK_JSON_KEY si réponse JSON attendue ──────────────────
-            success_response = ep["responses"].get(str(expected_status), {})
-            if self._spec_version == "3.0":
-                content = success_response.get("content", {})
-                schema = content.get("application/json", {}).get("schema", {})
-            else:
-                schema = success_response.get("schema", {})
-            
-            if schema and schema.get("type") == "object":
-                required_props = schema.get("required", [])
-                if required_props:
-                    steps.append({
-                        "step": step_num,
-                        "action": "CHECK_JSON_KEYS",
-                        "keys": required_props,
-                        "description": f"Vérifier clés JSON requises: {', '.join(required_props)}",
-                    })
-                    step_num += 1
-            elif schema and schema.get("type") == "array":
-                steps.append({
-                    "step": step_num,
-                    "action": "CHECK_JSON_ARRAY",
-                    "description": "Vérifier que la réponse est un tableau",
-                })
-                step_num += 1
-            
             # ─ 4. Si paramètres path: tester avec ID invalide (404) ─────────
             if mode in ("thorough", "security") and any(
                 p for p in ep["parameters"] if p.get("in") == "path"
             ):
                 path_with_invalid = path.replace("{", "").replace("}", "")
-                # Remplacer le dernier segment par 99999
                 parts = path_with_invalid.split("/")
                 parts[-1] = "99999"
                 invalid_path = "/".join(parts)
@@ -530,16 +582,8 @@ class OpenAPIParser:
                     "step": step_num,
                     "action": f"{method}_REQUEST",
                     "endpoint": invalid_path,
-                    "description": f"{method} {invalid_path} — Test avec ID invalide",
-                    "expected": "HTTP 404 Not Found",
-                })
-                step_num += 1
-                
-                steps.append({
-                    "step": step_num,
-                    "action": "CHECK_STATUS",
+                    "description": f"{method} {invalid_path} — Test with invalid ID",
                     "expected_status": 404,
-                    "description": "Vérifier HTTP 404 pour ressource inexistante",
                 })
                 step_num += 1
             
@@ -552,17 +596,9 @@ class OpenAPIParser:
                         "step": step_num,
                         "action": f"{method}_REQUEST",
                         "endpoint": concrete_path,
-                        "description": f"{method} {path} — Sans authentification",
-                        "expected": "HTTP 401 Unauthorized",
-                        "skip_auth": True,
-                    })
-                    step_num += 1
-                    
-                    steps.append({
-                        "step": step_num,
-                        "action": "CHECK_STATUS",
+                        "description": f"{method} {path} — Without authentication",
                         "expected_status": 401,
-                        "description": "Vérifier que l'authentification est requise",
+                        "skip_auth": True,
                     })
                     step_num += 1
                 
@@ -577,8 +613,8 @@ class OpenAPIParser:
                         "action": f"{method}_REQUEST",
                         "endpoint": concrete_path,
                         "body": payload_injection,
-                        "description": f"{method} {path} — Test injection SQL",
-                        "expected": "HTTP 400 Bad Request (ou 500 Error)",
+                        "description": f"{method} {path} — SQL injection test",
+                        "expected_status": 400,
                     })
                     step_num += 1
         

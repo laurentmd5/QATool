@@ -168,9 +168,13 @@ class TestExecutor:
             "POST_REQUEST": self._handle_post,
             "PUT_REQUEST": self._handle_put,
             "DELETE_REQUEST": self._handle_delete,
-            "CHECK_STATUS": self._handle_check_status,
+            "PATCH_REQUEST": self._handle_patch,
+            "CHECK_STATUS": self._handle_check_status_deprecated,
             "CHECK_CONTENT": self._handle_check_content,
             "CHECK_JSON_KEY": self._handle_check_json_key,
+            "CHECK_JSON_KEYS": self._handle_check_json_keys,
+            "CHECK_JSON_ARRAY": self._handle_check_json_array_deprecated,
+            "CHECK_CONTENT_TYPE": self._handle_check_content_type,
             "CHECK_HEADER": self._handle_check_header,
             "CHECK_REDIRECT": self._handle_check_redirect,
             "ASSERT_NOT_CONTAINS": self._handle_assert_not_contains,
@@ -202,59 +206,78 @@ class TestExecutor:
 
     # ─── Handlers ────────────────────────────────────────────────────────────
 
-    def _handle_get(self, step: dict, result: TestResult):
+    def _handle_request(self, step: dict, result: TestResult, method: str):
+        """Exécute une requête HTTP et valide expected_status + expected_type intégrés."""
         endpoint = step.get("endpoint", "/")
-        resp = self._make_request("GET", endpoint)
+        data = step.get("body") or step.get("data")  # Support both 'body' et 'data'
+        
+        resp = self._make_request(method, endpoint, data=data)
         self._last_response = resp
         self._try_parse_json(resp)
+        
+        actual_status = resp.status_code
+        expected_status = step.get("expected_status", 200)
+        expected_type = step.get("expected_type")  # "array", "object", ou None
+        expected_keys = step.get("expected_keys", [])  # Clés requises si type=object
+        
+        # ─ Vérifier le status HTTP ─────────────────────────────────────────
+        if actual_status != expected_status:
+            result.status = "FAIL"
+            result.response_status = actual_status
+            result.message = f"{method} {endpoint} → {actual_status} (attendu {expected_status})"
+            return
+        
+        # ─ Vérifier le type de réponse si specified ──────────────────────
+        if expected_type == "array":
+            if not isinstance(self._last_json, list):
+                result.status = "FAIL"
+                result.response_status = actual_status
+                result.message = f"{method} {endpoint} → {actual_status} ✓ mais réponse n'est pas un tableau"
+                return
+        elif expected_type == "object":
+            if not isinstance(self._last_json, dict):
+                result.status = "FAIL"
+                result.response_status = actual_status
+                result.message = f"{method} {endpoint} → {actual_status} ✓ mais réponse n'est pas un objet"
+                return
+            
+            # Vérifier les clés requises
+            if expected_keys:
+                missing_keys = [k for k in expected_keys if k not in self._last_json]
+                if missing_keys:
+                    result.status = "FAIL"
+                    result.response_status = actual_status
+                    result.message = f"{method} {endpoint} → {actual_status} ✓ mais clés manquantes: {', '.join(missing_keys)}"
+                    return
+        
+        # ─ Si tout est OK ──────────────────────────────────────────────────
         result.status = "PASS"
-        result.response_status = resp.status_code
-        result.message = f"GET {endpoint} → {resp.status_code}"
+        result.response_status = actual_status
+        type_info = f" ({expected_type}" if expected_type else ""
+        type_info += ")" if expected_type else ""
+        result.message = f"{method} {endpoint} → {actual_status} ✓{type_info}"
+
+    def _handle_get(self, step: dict, result: TestResult):
+        self._handle_request(step, result, "GET")
 
     def _handle_post(self, step: dict, result: TestResult):
-        endpoint = step.get("endpoint", "/")
-        data = step.get("data", {})
-        resp = self._make_request("POST", endpoint, data=data)
-        self._last_response = resp
-        self._try_parse_json(resp)
-        result.status = "PASS"
-        result.response_status = resp.status_code
-        result.message = f"POST {endpoint} → {resp.status_code}"
+        self._handle_request(step, result, "POST")
 
     def _handle_put(self, step: dict, result: TestResult):
-        endpoint = step.get("endpoint", "/")
-        data = step.get("data", {})
-        resp = self._make_request("PUT", endpoint, data=data)
-        self._last_response = resp
-        self._try_parse_json(resp)
-        result.status = "PASS"
-        result.response_status = resp.status_code
-        result.message = f"PUT {endpoint} → {resp.status_code}"
+        self._handle_request(step, result, "PUT")
+
+    def _handle_patch(self, step: dict, result: TestResult):
+        self._handle_request(step, result, "PATCH")
 
     def _handle_delete(self, step: dict, result: TestResult):
-        endpoint = step.get("endpoint", "/")
-        resp = self._make_request("DELETE", endpoint)
-        self._last_response = resp
-        result.status = "PASS"
-        result.response_status = resp.status_code
-        result.message = f"DELETE {endpoint} → {resp.status_code}"
+        self._handle_request(step, result, "DELETE")
 
-    def _handle_check_status(self, step: dict, result: TestResult):
-        if not self._last_response:
-            result.status = "ERROR"
-            result.message = "Aucune requête précédente à vérifier"
-            return
-
-        expected = step.get("expected_status", 200)
-        actual = self._last_response.status_code
-        result.response_status = actual
-
-        if actual == expected:
-            result.status = "PASS"
-            result.message = f"Code HTTP {actual} = {expected} ✓"
-        else:
-            result.status = "FAIL"
-            result.message = f"Code HTTP {actual} ≠ {expected} attendu"
+    def _handle_check_status_deprecated(self, step: dict, result: TestResult):
+        """❌ DEPRECATED — Cette action ne devrait plus être générée.
+        Les vérifications de status sont maintenant intégrées dans les requests via expected_status.
+        """
+        result.status = "SKIP"
+        result.message = "CHECK_STATUS est dépréciée — utiliser expected_status dans la requête au lieu."
 
     def _handle_check_content(self, step: dict, result: TestResult):
         if not self._last_response:
@@ -343,6 +366,52 @@ class TestExecutor:
         else:
             result.status = "FAIL"
             result.message = f"Texte interdit '{text_to_check}' trouvé dans la réponse"
+
+    def _handle_check_json_array_deprecated(self, step: dict, result: TestResult):
+        """❌ DEPRECATED — Cette action ne devrait plus être générée.
+        Les vérifications de tableau sont maintenant intégrées via expected_type='array'.
+        """
+        result.status = "SKIP"
+        result.message = "CHECK_JSON_ARRAY est dépréciée — utiliser expected_type='array' dans la requête au lieu."
+
+    def _handle_check_json_keys(self, step: dict, result: TestResult):
+        """Vérifier que la réponse JSON contient les clés requises."""
+        if not self._last_response:
+            result.status = "ERROR"
+            result.message = "Aucune requête précédente"
+            return
+
+        if not self._last_json or not isinstance(self._last_json, dict):
+            result.status = "FAIL"
+            result.message = f"La réponse n'est pas un objet JSON"
+            return
+
+        required_keys = step.get("keys", [])
+        missing_keys = [k for k in required_keys if k not in self._last_json]
+
+        if missing_keys:
+            result.status = "FAIL"
+            result.message = f"Clés manquantes: {', '.join(missing_keys)}"
+        else:
+            result.status = "PASS"
+            result.message = f"Toutes les clés requises présentes: {', '.join(required_keys)} ✓"
+
+    def _handle_check_content_type(self, step: dict, result: TestResult):
+        """Vérifier que le Content-Type de la réponse correspond à celui attendu."""
+        if not self._last_response:
+            result.status = "ERROR"
+            result.message = "Aucune requête précédente"
+            return
+
+        expected_content_type = step.get("content_type", "application/json")
+        actual_content_type = self._last_response.headers.get("Content-Type", "")
+
+        if expected_content_type.lower() in actual_content_type.lower():
+            result.status = "PASS"
+            result.message = f"Content-Type correct: {actual_content_type} ✓"
+        else:
+            result.status = "FAIL"
+            result.message = f"Content-Type attendu '{expected_content_type}', obtenu '{actual_content_type}'"
 
     def _handle_load_test(self, step: dict, result: TestResult):
         """Send concurrent requests to test endpoint throughput and latency."""

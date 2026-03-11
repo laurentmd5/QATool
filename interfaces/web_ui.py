@@ -690,28 +690,47 @@ def run_openapi():
 
     def generate():
         try:
-            from core.openapi_parser import OpenAPIParser
+            from core.openapi_parser import OpenAPIParser, OpenAPILoadError
             
             parser = OpenAPIParser(base_url)
             
             # ─ 1. Chargement de la spec ─────────────────────────────────
             yield sse_event({"type": "status", "message": "Chargement de la spec OpenAPI..."})
             
-            if spec_url:
-                # Charger depuis URL ou fichier
-                if spec_url.startswith("http"):
-                    parser.load_from_url(spec_url)
+            try:
+                if spec_url:
+                    # Utiliser la nouvelle méthode load() qui gère intelligemment:
+                    #   - URLs absolues (http://...)
+                    #   - Chemins relatifs (/openapi.json) → combine avec base_url
+                    #   - Fichiers locaux
+                    parser.load(spec_url)
                 else:
-                    parser.load_from_file(spec_url)
-            else:
-                # Auto-découverte
-                found = parser.auto_discover()
-                if not found:
-                    yield sse_event({
-                        "type": "error",
-                        "message": "Spec OpenAPI introuvable. Utilisez spec_url ou assurez-vous que /openapi.json existe."
-                    })
-                    return
+                    # Auto-découverte
+                    found = parser.auto_discover()
+                    if not found:
+                        yield sse_event({
+                            "type": "error",
+                            "message": "Spec OpenAPI introuvable. Vérifiez que /openapi.json existe sur le serveur ou fournissez spec_url."
+                        })
+                        return
+            except OpenAPILoadError as e:
+                yield sse_event({
+                    "type": "error",
+                    "message": f"Erreur chargement spec: {str(e)}"
+                })
+                return
+            except FileNotFoundError as e:
+                yield sse_event({
+                    "type": "error",
+                    "message": f"Fichier spec non trouvé: {str(e)}"
+                })
+                return
+            except Exception as e:
+                yield sse_event({
+                    "type": "error",
+                    "message": f"Erreur inattendue: {str(e)[:100]}"
+                })
+                return
             
             info = parser.get_info()
             yield sse_event({"type": "spec_info", "info": info})
