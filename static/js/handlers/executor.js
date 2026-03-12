@@ -713,6 +713,21 @@ export async function runOpenAPI() {
       log(`📋 ${escHtml(info.title)} v${info.version} — ${info.endpoints_count} endpoints`, 'ai');
     } else if (data.type === 'status') {
       log(data.message, 'info');
+    } else if (data.type === 'auth_step') {
+      // Handle authentication step (register/login)
+      const r = data.result;
+      const isPass = r.status === 'PASS';
+      const icon = isPass ? '✓' : '✗';
+      const level = isPass ? 'success' : 'error';
+      log(`${icon} Auth [${r.step}] : ${r.message}`, level);
+    } else if (data.type === 'auth_success') {
+      // Handle successful authentication
+      log(data.message, 'success');
+      showAuthBanner('success', data.message);
+    } else if (data.type === 'auth_warning') {
+      // Handle authentication warning/failure
+      log(data.message, 'warn');
+      showAuthBanner('warn', data.message);
     } else if (data.type === 'plan') {
       totalSteps = data.total;
       setProgress(0, 'openapi');
@@ -806,6 +821,21 @@ async function runOpenAPIWithFile(url, key, testMode, enrich) {
             log(`📋 ${escHtml(info.title)} v${info.version} — ${info.endpoints_count} endpoints`, 'ai');
           } else if (data.type === 'status') {
             log(data.message, 'info');
+          } else if (data.type === 'auth_step') {
+            // Handle authentication step (register/login)
+            const r = data.result;
+            const isPass = r.status === 'PASS';
+            const icon = isPass ? '✓' : '✗';
+            const level = isPass ? 'success' : 'error';
+            log(`${icon} Auth [${r.step}] : ${r.message}`, level);
+          } else if (data.type === 'auth_success') {
+            // Handle successful authentication
+            log(data.message, 'success');
+            showAuthBanner('success', data.message);
+          } else if (data.type === 'auth_warning') {
+            // Handle authentication warning/failure
+            log(data.message, 'warn');
+            showAuthBanner('warn', data.message);
           } else if (data.type === 'plan') {
             totalSteps = data.total;
             setProgress(0, 'openapi');

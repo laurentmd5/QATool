@@ -436,6 +436,33 @@ function renderHistoryTable(history) {
   }).join('');
 }
 
+// ─── AUTHENTICATION BANNER ───────────────────────────────────────────────────
+window.showAuthBanner = function(type, message) {
+  const existing = document.getElementById('authBanner');
+  if (existing) existing.remove();
+
+  const colors = {
+    success: { bg: 'rgba(5,150,105,0.12)', border: '#059669', text: '#059669' },
+    warn:    { bg: 'rgba(217,119,6,0.12)',  border: '#d97706', text: '#d97706' }
+  };
+  const c = colors[type] || colors.warn;
+
+  const banner = document.createElement('div');
+  banner.id = 'authBanner';
+  banner.style.cssText = [
+    `background:${c.bg}`, `border:1px solid ${c.border}`,
+    'border-radius:8px', 'padding:8px 12px', 'margin-bottom:12px',
+    `color:${c.text}`, 'font:600 10px var(--mono)',
+    'letter-spacing:.05em', 'display:flex', 'align-items:center', 'gap:8px'
+  ].join(';');
+  banner.innerHTML = `<span>${type === 'success' ? '🔑' : '⚠'}</span><span>${message}</span>`;
+
+  const statsRow = document.getElementById('statsRow');
+  if (statsRow && statsRow.parentNode) {
+    statsRow.parentNode.insertBefore(banner, statsRow);
+  }
+};
+
 // ─── INITIALIZATION ──────────────────────────────────────────────────────────
 function initializeApp() {
   console.log('🚀 QATool initializing...');

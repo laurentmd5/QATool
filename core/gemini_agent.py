@@ -305,3 +305,376 @@ Règles STRICTES :
             
         except (json.JSONDecodeError, Exception) as e:
             return plan
+
+    def generate_test_credentials(
+        self,
+        api_model: dict,
+        app_context: str = '',
+        attempt: int = 1,
+        register_schema: dict = None,
+        login_schema: dict = None
+    ) -> dict:
+        """
+        Génère des credentials adaptés à l'API en utilisant Gemini si disponible,
+        sinon le générateur intelligent par défaut.
+        
+        Signature rétro-compatible : supporte aussi l'ancien format
+        generate_test_credentials(register_schema, login_schema) pour migration progressive.
+        
+        Args:
+            api_model: Résultat de analyze_api_model() — ou dict schema pour rétro-compat
+            app_context: Contexte optionnel (description de l'app)
+            attempt: Numéro de tentative (1, 2, 3) pour varier les données
+            register_schema: (Deprecated) Schema de registration
+            login_schema: (Deprecated) Schema de login
+        
+        Returns:
+            {
+                'register_body': {...},
+                'login_body': {...}
+            }
+        """
+        # Rétro-compatibilité : si api_model ressemble à un ancien schema
+        if isinstance(api_model, dict) and 'identifier_type' not in api_model and 'properties' in api_model:
+            # Ancien format : generate_test_credentials(register_schema, login_schema)
+            register_schema = api_model
+            login_schema = app_context if app_context else login_schema or {}
+            return self._generate_default_credentials(register_schema, login_schema)
+        
+        # Vérifier la disponibilité de Gemini avec defensive checks
+        gemini_available = (
+            self.is_configured() and
+            hasattr(self, '_client') and
+            self._client is not None
+        )
+        
+        if gemini_available:
+            try:
+                return self._generate_with_gemini(api_model, app_context, attempt)
+            except Exception as e:
+                # Log l'erreur mais continuer vers le fallback
+                print(f"[GeminiAgent] Gemini fallback: {e}")
+        
+        # Fallback garanti : toujours fonctionnel
+        return self._generate_smart_credentials(api_model, attempt)
+
+    def _generate_with_gemini(self, api_model: dict, app_context: str, attempt: int) -> dict:
+        """Demande à Gemini de générer des credentials valides selon le modèle analysé."""
+        import json, time
+        
+        prompt = f"""Tu es un expert en tests d'API REST. Tu dois générer des données de test
+VALIDES et RÉALISTES pour s'enregistrer et se connecter à une API.
+
+MODÈLE DE L'API (analysé depuis la spec OpenAPI) :
+  Identifiant utilisé : {api_model.get('identifier_type', 'inconnu')}
+  Champ identifiant   : {api_model.get('identifier_field', 'inconnu')}
+  Champ password      : {api_model.get('password_field', 'password')}
+
+CHAMPS REGISTER (avec contraintes exactes) :
+{json.dumps(api_model.get('register_fields', {}), ensure_ascii=False, indent=2)}
+
+CHAMPS LOGIN :
+{json.dumps(api_model.get('login_fields', {}), ensure_ascii=False, indent=2)}
+
+RÔLES DISPONIBLES : {api_model.get('roles', [])}
+
+CONTEXTE DE L'APP : {app_context or 'API REST générique'}
+
+TENTATIVE N° : {attempt}
+(Si attempt > 1, varier légèrement les données pour éviter les conflits)
+
+RÈGLES ABSOLUES :
+1. Les champs login_body doivent utiliser EXACTEMENT les mêmes
+   valeurs que register_body pour l'identifiant et le password
+2. Respecter TOUTES les contraintes (minLength, pattern, enum, format)
+3. Pour phone/téléphone : format international valide E.164 (+XXXXXXXXXXX)
+4. Pour email : format valide nom@domaine.ext
+5. Pour password : minimum 8 chars, au moins 1 majuscule, 1 chiffre
+6. Pour les enums : utiliser UNE valeur de la liste fournie
+7. JAMAIS de valeurs comme "string", "xxx", "test", "123", null
+8. Les champs NON REQUIS peuvent être omis si risque de validation
+
+Réponds UNIQUEMENT avec ce JSON (sans markdown) :
+{{
+  "register_body": {{ ... }},
+  "login_body":    {{ ... }},
+  "rationale":     "Explication courte des choix faits"
+}}"""
+        
+        try:
+            client = self._get_client()
+            response = client.models.generate_content(
+                model=self.model_name,
+                contents=prompt
+            )
+            text = response.text.strip()
+            
+            # Nettoyer les éventuels backticks
+            if text.startswith("```"):
+                lines = text.split("\n")
+                text = "\n".join(lines[1:-1])
+            
+            data = json.loads(text)
+            
+            # Vérifier la cohérence identifiant
+            data = self._ensure_credentials_coherence(data, api_model)
+            return data
+        except Exception as e:
+            # Fallback sur le générateur intelligent
+            return self._generate_smart_credentials(api_model, attempt)
+
+    def _generate_smart_credentials(self, api_model: dict, attempt: int = 1) -> dict:
+        """
+        Générateur intelligent sans Gemini.
+        Comprend le modèle de données et génère des valeurs valides
+        pour N'IMPORTE QUELLE API.
+        """
+        import time, random
+        
+        # Seed basé sur le timestamp + attempt pour varier entre retries
+        timestamp = str(int(time.time()))[-6:]
+        suffix = f"{timestamp}{attempt}"
+        
+        identifier_type = api_model.get('identifier_type', 'email')
+        identifier_field = api_model.get('identifier_field', 'email')
+        password_field = api_model.get('password_field', 'password')
+        
+        # Générer l'identifiant selon son type
+        if identifier_type == 'phone':
+            # Format E.164 international valide
+            country_codes = ['+225', '+221', '+237', '+33', '+1']
+            country_code = country_codes[(attempt - 1) % len(country_codes)]
+            identifier_value = f"{country_code}07{suffix}"
+        elif identifier_type == 'email':
+            identifier_value = f"ekengue_test_{suffix}@testmail.dev"
+        elif identifier_type == 'username':
+            identifier_value = f"ekengue_{suffix}"
+        else:
+            identifier_value = f"ekengue_test_{suffix}@testmail.dev"
+        
+        password_value = f"EkengueTest{suffix}!"
+        
+        # Construire register_body selon les champs réels
+        register_fields = api_model.get('register_fields', {})
+        register_body = {}
+        
+        for fname, finfo in register_fields.items():
+            if not finfo.get('required', False):
+                continue
+            register_body[fname] = self._generate_field_value(
+                fname, finfo, identifier_type, identifier_value,
+                password_value, suffix, is_register=True
+            )
+        
+        # Construire login_body en réutilisant les MÊMES valeurs
+        login_fields = api_model.get('login_fields', {})
+        login_body = {}
+        
+        for fname, finfo in login_fields.items():
+            if not finfo.get('required', False):
+                continue
+            
+            fl = fname.lower()
+            is_identifier = any(p in fl for p in
+                ['phone', 'tel', 'mobile', 'email', 'mail', 'username', 'login', 'user_name'])
+            is_password = any(p in fl for p in ['password', 'pass', 'pwd', 'passwd'])
+            
+            if is_identifier:
+                # Réutiliser la MÊME valeur que dans register_body
+                login_body[fname] = register_body.get(identifier_field,
+                    register_body.get(fname, identifier_value))
+            elif is_password:
+                login_body[fname] = password_value
+            else:
+                login_body[fname] = register_body.get(fname,
+                    self._generate_field_value(fname, finfo, identifier_type,
+                        identifier_value, password_value, suffix))
+        
+        return {
+            'register_body': register_body,
+            'login_body': login_body
+        }
+
+    def _generate_field_value(
+        self, fname, finfo, identifier_type,
+        identifier_value, password_value, suffix, is_register=False
+    ) -> any:
+        """
+        Génère une valeur réaliste pour un champ donné selon ses contraintes.
+        """
+        fl = fname.lower()
+        ftype = finfo.get('type', 'string')
+        enum = finfo.get('enum', [])
+        pattern = finfo.get('pattern', '')
+        fmt = finfo.get('format', '')
+        example = finfo.get('example', '')
+        min_len = finfo.get('minLength', 0)
+        desc = finfo.get('description', '').lower()
+        
+        # Utiliser l'exemple fourni dans la spec si disponible
+        if example and example not in ('string', 'number', 'integer'):
+            return example
+        
+        # Enum → première valeur
+        if enum:
+            return enum[0]
+        
+        # Types spéciaux par format OpenAPI
+        if fmt == 'email' or 'email' in fl or 'mail' in fl:
+            return identifier_value if identifier_type == 'email' else f"test_{suffix}@testmail.dev"
+        
+        if fmt == 'phone' or 'phone' in fl or 'tel' in fl or 'mobile' in fl:
+            return identifier_value if identifier_type == 'phone' else f"+33700{suffix}"
+        
+        if 'password' in fl or 'passwd' in fl or 'pwd' in fl:
+            return password_value
+        
+        if 'username' in fl or 'login' in fl or 'user_name' in fl:
+            return identifier_value if identifier_type == 'username' else f"user_{suffix}"
+        
+        if 'name' in fl and 'user' not in fl:
+            return "Test Ekengue"
+        
+        if 'first' in fl and 'name' in fl:
+            return "Test"
+        
+        if 'last' in fl and 'name' in fl:
+            return "Ekengue"
+        
+        if 'role' in fl:
+            return 'user'
+        
+        if 'url' in fl or 'website' in fl:
+            return f"https://test-{suffix}.example.com"
+        
+        if 'description' in fl or 'bio' in fl or 'about' in fl:
+            return f"Test description {suffix}"
+        
+        if 'address' in fl:
+            return f"123 Test Street, City {suffix}"
+        
+        if 'city' in fl:
+            return "TestCity"
+        
+        if 'country' in fl:
+            return "FR"
+        
+        if 'zip' in fl or 'postal' in fl or 'code' in fl:
+            return f"7500{suffix[-1]}"
+        
+        if 'age' in fl or ftype in ('integer', 'number'):
+            return 25
+        
+        if ftype == 'boolean':
+            return True
+        
+        if ftype == 'array':
+            return []
+        
+        # Fallback générique
+        base = f"test_{fname}_{suffix}"
+        if min_len > len(base):
+            base = base + ('x' * (min_len - len(base)))
+        return base
+
+    def _ensure_credentials_coherence(self, data: dict, api_model: dict) -> dict:
+        """
+        Vérifie que login_body utilise les MÊMES valeurs d'identifiant
+        que register_body. Corrige si Gemini a généré des valeurs différentes.
+        """
+        reg = data.get('register_body', {})
+        log = data.get('login_body', {})
+        
+        identifier_field = api_model.get('identifier_field')
+        password_field = api_model.get('password_field', 'password')
+        identifier_type = api_model.get('identifier_type', 'email')
+        
+        IDENTIFIER_PATTERNS = ['phone', 'tel', 'mobile', 'email', 'mail',
+                               'username', 'login', 'user_name']
+        PASSWORD_PATTERNS = ['password', 'pass', 'pwd', 'passwd']
+        
+        for lfield in list(log.keys()):
+            lfl = lfield.lower()
+            
+            # Champ identifiant dans le login
+            if any(p in lfl for p in IDENTIFIER_PATTERNS):
+                for rfield, rvalue in reg.items():
+                    rfl = rfield.lower()
+                    if any(p in rfl for p in IDENTIFIER_PATTERNS):
+                        same_type = (
+                            ('phone' in lfl and 'phone' in rfl) or
+                            ('phone' in lfl and 'tel' in rfl) or
+                            ('tel' in lfl and 'phone' in rfl) or
+                            ('email' in lfl and 'email' in rfl) or
+                            ('email' in lfl and 'mail' in rfl) or
+                            ('username' in lfl and 'username' in rfl) or
+                            (identifier_field and lfield == identifier_field)
+                        )
+                        if same_type:
+                            if log[lfield] != rvalue:
+                                log[lfield] = rvalue
+                            break
+            
+            # Champ password dans le login
+            elif any(p in lfl for p in PASSWORD_PATTERNS):
+                for rfield, rvalue in reg.items():
+                    if any(p in rfield.lower() for p in PASSWORD_PATTERNS):
+                        if log[lfield] != rvalue:
+                            log[lfield] = rvalue
+                        break
+        
+        data['login_body'] = log
+        return data
+
+    def _generate_default_credentials(self, register_schema: dict, login_schema: dict, 
+                                     timestamp: str = "") -> dict:
+        """
+        Génère des credentials de test génériques sans Gemini (rétro-compatibilité).
+        
+        Args:
+            register_schema: Schema de registration (ancien format)
+            login_schema: Schema de login (ancien format)
+            timestamp: Timestamp pour l'unicité de l'email
+            
+        Returns:
+            {'register_body': {...}, 'login_body': {...}}
+        """
+        import time
+        if not timestamp:
+            timestamp = str(int(time.time()))[-6:]
+        
+        register_fields = register_schema.get('required', [])
+        login_fields = login_schema.get('required', [])
+        
+        # Générer le body de registration
+        register_body = {}
+        for field in register_fields:
+            field_lower = field.lower()
+            if 'email' in field_lower:
+                register_body[field] = f"ekengue_test_{timestamp}@test.com"
+            elif 'password' in field_lower:
+                register_body[field] = "EkengueTest2026!"
+            elif 'name' in field_lower or 'username' in field_lower:
+                register_body[field] = f"test_user_{timestamp}"
+            elif 'phone' in field_lower:
+                register_body[field] = "+33612345678"
+            else:
+                register_body[field] = f"test_value_{field}_{timestamp}"
+        
+        # Générer le body de login (avec les mêmes email/password)
+        login_body = {}
+        for field in login_fields:
+            field_lower = field.lower()
+            if 'email' in field_lower:
+                login_body[field] = f"ekengue_test_{timestamp}@test.com"
+            elif 'password' in field_lower:
+                login_body[field] = "EkengueTest2026!"
+            elif 'username' in field_lower:
+                login_body[field] = f"test_user_{timestamp}"
+            else:
+                login_body[field] = f"test_value_{field}"
+        
+        return {
+            'register_body': register_body,
+            'login_body': login_body
+        }

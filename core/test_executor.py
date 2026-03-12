@@ -69,6 +69,9 @@ class TestExecutor:
         self._auth_manager: Optional[AuthManager] = None
         self._auth_report: Optional[dict] = None
         
+        # Dynamic headers for JWT injection
+        self._default_headers: dict = {}
+        
         if auth_config and AuthManager:
             try:
                 from .auth_manager import AuthConfig
@@ -91,8 +94,12 @@ class TestExecutor:
             "verify": self.verify_ssl,
             "allow_redirects": follow_redirects,
         }
+        # If no headers provided, use _build_headers() which includes any injected JWT
         if headers:
             kwargs["headers"] = headers
+        else:
+            kwargs["headers"] = self._build_headers()
+        
         if data:
             if isinstance(data, dict):
                 # Essayer JSON d'abord, puis form data
@@ -567,3 +574,390 @@ class TestExecutor:
             return False, f"Timeout lors de la connexion à {self.base_url}"
         except Exception as e:
             return False, f"Erreur : {str(e)}"
+
+    # ── Flux d'authentification automatique (OpenAPI) ───────────────────────
+
+    def run_auth_flow(
+        self,
+        auth_routes: dict,
+        agent=None,
+        api_model: dict = None,
+        app_context: str = '',
+        max_attempts: int = 3,
+        credentials: dict = None
+    ) -> dict:
+        """
+        Exécute le flux d'authentification avec jusqu'à max_attempts tentatives.
+        Analyse les erreurs pour adapter la stratégie entre tentatives.
+        
+        Signature rétro-compatible :
+        - Ancien : run_auth_flow(auth_routes, credentials)
+        - Nouveau : run_auth_flow(auth_routes, agent, api_model, app_context, max_attempts)
+        
+        Args:
+            auth_routes: Dict from detect_auth_routes()
+            agent: GeminiAgent instance (opcional)
+            api_model: Résultat de analyze_api_model() (optional)
+            app_context: Contexte de l'API
+            max_attempts: Nombre de tentatives max
+            credentials: (Rétro-compat) Credentials pré-générés
+            
+        Returns:
+            {
+              'success': bool,
+              'token': str | None,
+              'token_type': 'Bearer' | str,
+              'error': str | None,
+              'attempts': int
+            }
+        """
+        import json
+        
+        # Rétro-compatibilité : ancien format run_auth_flow(auth_routes, credentials)
+        if isinstance(agent, dict) and api_model is None and credentials is None:
+            credentials = agent
+            agent = None
+        
+        last_error = None
+        
+        for attempt in range(1, max_attempts + 1):
+            
+            # Générer de nouveaux credentials à chaque tentative
+            if credentials is None:
+                if agent and api_model:
+                    credentials = agent.generate_test_credentials(
+                        api_model=api_model,
+                        app_context=app_context,
+                        attempt=attempt
+                    )
+                else:
+                    # Fallback rétro-compatible si pas d'agent
+                    return self._try_auth_once_simple(auth_routes, credentials, attempt)
+            
+            result = self._try_auth_once(auth_routes, credentials, attempt)
+            
+            if result['success']:
+                result['attempts'] = attempt
+                return result
+            
+            last_error = result.get('error', '')
+            
+            # Analyser l'erreur pour adapter la stratégie
+            strategy = self._analyze_auth_error(result)
+            
+            if strategy == 'stop':
+                # Erreur non récupérable
+                break
+            elif strategy == 'retry_existing':
+                # L'utilisateur existe déjà (409) → tenter login direct
+                result = self._try_login_only(auth_routes, credentials)
+                if result['success']:
+                    result['attempts'] = attempt
+                    return result
+            # else : retry_new_data → régénérer au prochain tour
+            
+            credentials = None  # Régénérer à la prochaine itération
+        
+        # Toutes les tentatives échouées
+        return {
+            'success': False,
+            'token': None,
+            'token_type': 'Bearer',
+            'error': f"Auth échouée après {max_attempts} tentatives. Dernière erreur : {last_error}",
+            'attempts': max_attempts
+        }
+
+    def _try_auth_once(self, auth_routes: dict, credentials: dict, attempt: int = 1) -> dict:
+        """Tente une fois le flux register → login et retourne les résultats détaillés."""
+        import json
+        
+        result = {
+            'success': False,
+            'token': None,
+            'token_type': 'Bearer',
+            'register_result': None,
+            'login_result': None,
+            'register_status': None,
+            'error': None
+        }
+        
+        register_route = auth_routes.get('register')
+        login_route = auth_routes.get('login')
+        
+        if not login_route:
+            result['error'] = 'Route login non détectée'
+            return result
+        
+        # Register
+        if register_route:
+            register_step = {
+                'action': f"{register_route['method']}_REQUEST",
+                'endpoint': register_route['path'],
+                'body': credentials.get('register_body', {}),
+                'description': f"Register new user at {register_route['path']}"
+            }
+            reg_result = self._execute_step(register_step)
+            result['register_result'] = reg_result.to_dict()
+            result['register_status'] = reg_result.response_status
+        
+        # Login
+        login_step = {
+            'action': f"{login_route['method']}_REQUEST",
+            'endpoint': login_route['path'],
+            'body': credentials.get('login_body', {}),
+            'description': f"Login at {login_route['path']}"
+        }
+        login_result = self._execute_step(login_step)
+        result['login_result'] = login_result.to_dict()
+        
+        status_code = login_result.response_status or 0
+        response_body = self._last_response.text if self._last_response else ''
+        
+        if status_code not in (200, 201):
+            result['error'] = f"Login HTTP {status_code}"
+            return result
+        
+        # Extraction du token
+        try:
+            if isinstance(response_body, str):
+                body = json.loads(response_body)
+            else:
+                body = response_body or {}
+            
+            # Chercher le token
+            token_keys = ['access_token', 'token', 'jwt', 'accessToken',
+                          'id_token', 'auth_token', 'bearer_token', 'Authorization']
+            token = None
+            for key in token_keys:
+                if key in body:
+                    token = body[key]
+                    break
+            
+            # Chercher dans structures imbriquées
+            if not token:
+                for value in body.values():
+                    if isinstance(value, dict):
+                        for key in token_keys:
+                            if key in value:
+                                token = value[key]
+                                break
+            
+            # Chercher JWT par pattern
+            if not token:
+                for key, value in body.items():
+                    if isinstance(value, str) and value.startswith('eyJ'):
+                        token = value
+                        break
+            
+            if token:
+                result['success'] = True
+                result['token'] = token
+                result['token_type'] = body.get('token_type', 'Bearer')
+                self._inject_bearer_token(token)
+            else:
+                result['error'] = f"Token non trouvé. Clés : {list(body.keys())}"
+        
+        except (json.JSONDecodeError, AttributeError, TypeError) as e:
+            result['error'] = f"Parse réponse login : {e}"
+        
+        return result
+
+    def _try_auth_once_simple(self, auth_routes: dict, credentials: dict, attempt: int = 1) -> dict:
+        """Rétro-compatibilité : ancienne implémentation simple pour credentials pré-générés."""
+        result = {
+            'success': False,
+            'token': None,
+            'token_type': 'Bearer',
+            'register_result': None,
+            'login_result': None,
+            'error': None,
+            'attempts': attempt
+        }
+        
+        register_route = auth_routes.get('register')
+        login_route = auth_routes.get('login')
+        
+        if not login_route:
+            result['error'] = 'Route de login non détectée dans la spec'
+            return result
+        
+        # Register
+        if register_route:
+            register_step = {
+                'action': f"{register_route['method']}_REQUEST",
+                'endpoint': register_route['path'],
+                'body': credentials.get('register_body', {}),
+                'description': f"Register at {register_route['path']}"
+            }
+            reg_result = self._execute_step(register_step)
+            result['register_result'] = reg_result.to_dict()
+        
+        # Login
+        login_step = {
+            'action': f"{login_route['method']}_REQUEST",
+            'endpoint': login_route['path'],
+            'body': credentials.get('login_body', {}),
+            'description': f"Login at {login_route['path']}"
+        }
+        login_result = self._execute_step(login_step)
+        result['login_result'] = login_result.to_dict()
+        
+        status_code = login_result.response_status or 0
+        response_body = self._last_response.text if self._last_response else ''
+        
+        if status_code not in (200, 201):
+            result['error'] = f"Login échoué : HTTP {status_code}"
+            return result
+        
+        # Extraction du token (ancien code)
+        import json
+        try:
+            if isinstance(response_body, str):
+                body = json.loads(response_body)
+            else:
+                body = response_body or {}
+            
+            token_keys = ['access_token', 'token', 'jwt', 'accessToken',
+                          'id_token', 'auth_token', 'bearer_token']
+            token = None
+            for key in token_keys:
+                if key in body:
+                    token = body[key]
+                    break
+            
+            if not token:
+                for value in body.values():
+                    if isinstance(value, dict):
+                        for key in token_keys:
+                            if key in value:
+                                token = value[key]
+                                break
+            
+            if token:
+                result['success'] = True
+                result['token'] = token
+                result['token_type'] = body.get('token_type', 'Bearer')
+                self._inject_bearer_token(token)
+            else:
+                result['error'] = f"Token non trouvé. Clés : {list(body.keys())}"
+        
+        except (json.JSONDecodeError, AttributeError, TypeError) as e:
+            result['error'] = f"Impossible de parser la réponse login : {e}"
+        
+        return result
+
+    def _try_login_only(self, auth_routes: dict, credentials: dict) -> dict:
+        """Tente uniquement le login sans register."""
+        import json
+        login_route = auth_routes.get('login')
+        if not login_route:
+            return {'success': False, 'error': 'No login route'}
+        
+        login_step = {
+            'action': f"{login_route['method']}_REQUEST",
+            'endpoint': login_route['path'],
+            'body': credentials.get('login_body', {}),
+            'description': f"Login-only at {login_route['path']}"
+        }
+        result = self._execute_step(login_step)
+        
+        if result.response_status in (200, 201):
+            response_body = self._last_response.text if self._last_response else ''
+            try:
+                if isinstance(response_body, str):
+                    body = json.loads(response_body)
+                else:
+                    body = response_body or {}
+                
+                token_keys = ['access_token', 'token', 'jwt', 'accessToken',
+                              'id_token', 'auth_token', 'bearer_token']
+                token = None
+                for key in token_keys:
+                    if key in body:
+                        token = body[key]
+                        break
+                
+                if not token:
+                    for value in body.values():
+                        if isinstance(value, dict):
+                            for key in token_keys:
+                                if key in value:
+                                    token = value[key]
+                                    break
+                
+                if token:
+                    self._inject_bearer_token(token)
+                    return {
+                        'success': True,
+                        'token': token,
+                        'token_type': body.get('token_type', 'Bearer'),
+                        'error': None
+                    }
+                
+                return {'success': False, 'error': f"Token not found. Keys: {list(body.keys())}"}
+            
+            except (json.JSONDecodeError, AttributeError, TypeError) as e:
+                return {'success': False, 'error': f"Parse error: {e}"}
+        
+        return {'success': False, 'error': f"Login-only HTTP {result.response_status}"}
+
+    def _analyze_auth_error(self, result: dict) -> str:
+        """
+        Analyse le résultat d'une tentative d'auth et retourne la stratégie.
+        
+        Returns:
+            'retry_new_data' → régénérer de nouvelles données
+            'retry_existing' → l'utilisateur existe, tenter login direct
+            'stop' → erreur non récupérable
+        """
+        reg_status = result.get('register_status', 0)
+        login_result = result.get('login_result', {})
+        login_status = login_result.get('response_status', 0) if login_result else 0
+        
+        # Utilisateur déjà existant → essayer login direct
+        if reg_status == 409:
+            return 'retry_existing'
+        
+        # Données invalides (400, 422) → régénérer
+        if reg_status in (400, 422) or login_status in (400, 422):
+            return 'retry_new_data'
+        
+        # Route inexistante (404) ou erreur serveur (500) → stop
+        if reg_status in (404, 500) or login_status in (404, 500):
+            return 'stop'
+        
+        # Login 401 avec register OK → mauvais credentials → régénérer
+        if reg_status in (200, 201) and login_status == 401:
+            return 'retry_new_data'
+        
+        # Par défaut : réessayer
+        return 'retry_new_data'
+
+    def _inject_bearer_token(self, token: str) -> None:
+        """
+        Injecte le token JWT dans les headers par défaut du TestExecutor.
+        Tous les appels suivants incluront automatiquement Authorization.
+        
+        Args:
+            token: Le JWT à injecter
+        """
+        self._default_headers['Authorization'] = f"Bearer {token}"
+
+    def _build_headers(self) -> dict:
+        """
+        Construit les headers HTTP en fusionnant les headers de base
+        avec les headers dynamiques (notamment Authorization si JWT injecté).
+        
+        Returns:
+            dict: Headers complets
+        """
+        headers = {
+            'Content-Type': 'application/json',
+            'Accept':       'application/json',
+        }
+
+        # Fusionner avec les headers dynamiques (dont Authorization)
+        if self._default_headers:
+            headers.update(self._default_headers)
+
+        return headers

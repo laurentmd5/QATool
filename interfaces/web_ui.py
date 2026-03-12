@@ -762,19 +762,117 @@ def run_openapi():
                 "source": "openapi"
             })
             
-            # ─ 4. Exécution step par step ────────────────────────────────
-            executor = TestExecutor(base_url, auth_config=auth_config)
-            
-            # Auth si configurée
-            if auth_config:
-                try:
-                    auth_report = executor.authenticate()
-                    yield sse_event({"type": "auth", "report": auth_report})
-                except Exception as e:
+            # ─ 3.5 PHASE D'AUTHENTIFICATION AUTOMATIQUE ADAPTATIVE ──────────
+            # Nouvelle implémentation : analyse profonde du modèle + retry intelligent
+            spec = parser._spec
+            if spec:
+                auth_routes      = parser.detect_auth_routes(spec)
+                protected_routes = parser.detect_protected_routes(spec)
+
+                has_auth_routes  = auth_routes.get('login') is not None
+                has_protected    = len(protected_routes) > 0
+
+                if has_auth_routes and has_protected:
                     yield sse_event({
-                        "type": "warning",
-                        "message": f"Authentification : {str(e)[:100]}"
+                        "type": "status",
+                        "message": "🔐 Routes d'authentification détectées"
                     })
+
+                    # ── ANALYSE PROFONDE du modèle de l'API ─────────────
+                    api_model = parser.analyze_api_model(spec)
+                    
+                    yield sse_event({
+                        "type": "status",
+                        "message": f"🔍 Modèle détecté : {api_model['identifier_type'] or 'inconnu'} ({api_model['identifier_field'] or '?'})"
+                    })
+
+                    # ── GÉNÉRATION INTELLIGENTE des credentials ─────────
+                    yield sse_event({
+                        "type": "status",
+                        "message": "🤖 Génération des credentials adaptés..."
+                    })
+
+                    agent = GeminiAgent(api_key) if api_key else GeminiAgent()
+                    
+                    executor = TestExecutor(base_url, auth_config=auth_config)
+                    
+                    try:
+                        # Nouveau run_auth_flow avec retry intelligent
+                        auth_result = executor.run_auth_flow(
+                            auth_routes=auth_routes,
+                            agent=agent,
+                            api_model=api_model,
+                            app_context=spec.get('info', {}).get('description', ''),
+                            max_attempts=3
+                        )
+                        
+                        attempts = auth_result.get('attempts', 1)
+                        if attempts > 1:
+                            yield sse_event({
+                                "type": "status",
+                                "message": f"↺ {attempts} tentative(s) nécessaires pour l'authentification"
+                            })
+                        
+                        # Streamer les résultats register si disponible
+                        if auth_result.get('register_result'):
+                            reg = auth_result['register_result']
+                            reg_status = reg.get('response_status', '?')
+                            reg_ok = reg_status in (200, 201, 409)
+                            yield sse_event({
+                                "type": "auth_step",
+                                "result": {
+                                    'step': 'register',
+                                    'status': 'PASS' if reg_ok else 'FAIL',
+                                    'message': f"POST {auth_routes['register']['path']} → {reg_status}",
+                                    'status_code': reg_status
+                                }
+                            })
+                        
+                        # Streamer les résultats login
+                        if auth_result.get('login_result'):
+                            login = auth_result['login_result']
+                            login_status = login.get('response_status', '?')
+                            login_ok = login_status in (200, 201)
+                            yield sse_event({
+                                "type": "auth_step",
+                                "result": {
+                                    'step': 'login',
+                                    'status': 'PASS' if login_ok else 'FAIL',
+                                    'message': f"POST {auth_routes['login']['path']} → {login_status}",
+                                    'status_code': login_status
+                                }
+                            })
+                        
+                        # Résultat final auth
+                        if auth_result['success']:
+                            token_preview = auth_result['token'][:20] + '...' if auth_result['token'] else ''
+                            yield sse_event({
+                                "type": "auth_success",
+                                "message": f"✅ JWT obtenu ({token_preview}) — {attempts} tentative(s) — injecté dans tous les appels"
+                            })
+                        else:
+                            yield sse_event({
+                                "type": "auth_warning",
+                                "message": f"⚠️ Auth échouée : {auth_result['error']}"
+                            })
+                    
+                    except Exception as e:
+                        yield sse_event({
+                            "type": "auth_warning",
+                            "message": f"⚠️ Erreur authentification : {str(e)[:100]}"
+                        })
+                        executor = TestExecutor(base_url, auth_config=auth_config)
+                else:
+                    yield sse_event({
+                        "type": "status",
+                        "message": "🔓 Pas d'auth requise — démarrage des tests"
+                    })
+                    executor = TestExecutor(base_url, auth_config=auth_config)
+            else:
+                executor = TestExecutor(base_url, auth_config=auth_config)
+            
+            # ─ 4. Exécution step par step ────────────────────────────────
+            # (executor est déjà initialisé avec le token JWT injecté si applicable)
             
             all_results = []
             for i, step_def in enumerate(steps):

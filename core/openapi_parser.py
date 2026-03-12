@@ -765,3 +765,315 @@ class OpenAPIParser:
                 return {}
         
         return obj or {}
+    
+    # ── Analyse profonde du modèle de données de l'API ───────────────────────
+    
+    def analyze_api_model(self, spec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Analyse profonde de la spec pour comprendre le modèle de données
+        de l'API : identifiant utilisé (email, phone, username),
+        champs obligatoires, contraintes, enums, patterns.
+
+        Retourne un dict complet utilisable par Gemini pour générer
+        des données parfaitement adaptées.
+        
+        Args:
+            spec: Optional spec dict. If None, uses self._spec
+            
+        Returns:
+            {
+                'identifier_type': 'email' | 'phone' | 'username' | 'unknown',
+                'identifier_field': 'email',  # nom exact du champ
+                'password_field': 'password',
+                'register_fields': {field_name: {type, required, pattern, enum, ...}},
+                'login_fields': {...},
+                'auth_response': {token_field, token_type_field, refresh_field},
+                'roles': ['admin', 'user', ...],
+                'components': {...}
+            }
+        """
+        spec = spec or self._spec
+        if not spec:
+            return {
+                'identifier_type': None,
+                'identifier_field': None,
+                'password_field': None,
+                'register_fields': {},
+                'login_fields': {},
+                'auth_response': {},
+                'roles': [],
+                'components': {}
+            }
+        
+        model = {
+            'identifier_type': None,
+            'identifier_field': None,
+            'password_field': None,
+            'register_fields': {},
+            'login_fields': {},
+            'auth_response': {},
+            'roles': [],
+            'components': {}
+        }
+        
+        paths = spec.get('paths', {})
+        components = spec.get('components', {}).get('schemas', {})
+        
+        # Résoudre tous les $ref récursivement
+        def resolve_ref(schema, depth=0):
+            if depth > 5:
+                return schema
+            if '$ref' in schema:
+                ref_path = schema['$ref'].lstrip('#/').split('/')
+                resolved = spec
+                for part in ref_path:
+                    resolved = resolved.get(part, {})
+                return resolve_ref(resolved, depth + 1)
+            if 'allOf' in schema:
+                merged = {}
+                for s in schema['allOf']:
+                    merged.update(resolve_ref(s, depth + 1))
+                return merged
+            return schema
+        
+        # Analyser les routes register et login
+        auth_routes = self.detect_auth_routes(spec)
+        
+        for route_type in ('register', 'login'):
+            route = auth_routes.get(route_type)
+            if not route:
+                continue
+            
+            path = route['path']
+            method = route['method'].lower()
+            op = paths.get(path, {}).get(method, {})
+            
+            try:
+                body_schema = (op.get('requestBody', {})
+                                 .get('content', {})
+                                 .get('application/json', {})
+                                 .get('schema', {}))
+                resolved = resolve_ref(body_schema)
+                properties = resolved.get('properties', {})
+                required = resolved.get('required', [])
+            except Exception:
+                properties = {}
+                required = []
+            
+            fields = {}
+            for fname, fschema in properties.items():
+                resolved_field = resolve_ref(fschema)
+                fields[fname] = {
+                    'type': resolved_field.get('type', 'string'),
+                    'required': fname in required,
+                    'enum': resolved_field.get('enum', []),
+                    'pattern': resolved_field.get('pattern', ''),
+                    'minLength': resolved_field.get('minLength', 0),
+                    'maxLength': resolved_field.get('maxLength', 9999),
+                    'example': resolved_field.get('example', ''),
+                    'format': resolved_field.get('format', ''),
+                    'description': resolved_field.get('description', '')
+                }
+            
+            if route_type == 'register':
+                model['register_fields'] = fields
+                model['roles'] = fields.get('role', {}).get('enum', [])
+            elif route_type == 'login':
+                model['login_fields'] = fields
+            
+            # Détecter le type d'identifiant (phone priorité > email > username)
+            for fname in fields:
+                fl = fname.lower()
+                if 'phone' in fl or 'tel' in fl or 'mobile' in fl:
+                    model['identifier_type'] = 'phone'
+                    model['identifier_field'] = fname
+                elif 'email' in fl or 'mail' in fl:
+                    if model['identifier_type'] != 'phone':
+                        model['identifier_type'] = 'email'
+                        model['identifier_field'] = fname
+                elif 'username' in fl or 'login' in fl or 'user_name' in fl:
+                    if model['identifier_type'] not in ('phone', 'email'):
+                        model['identifier_type'] = 'username'
+                        model['identifier_field'] = fname
+                
+                if 'password' in fl or 'passwd' in fl or 'pwd' in fl:
+                    model['password_field'] = fname
+        
+        # Analyser la réponse de login pour trouver le token
+        login_route = auth_routes.get('login')
+        if login_route:
+            path = login_route['path']
+            method = login_route['method'].lower()
+            op = paths.get(path, {}).get(method, {})
+            responses = op.get('responses', {})
+            
+            for status_code in ('200', '201'):
+                resp_schema = (responses.get(status_code, {})
+                                        .get('content', {})
+                                        .get('application/json', {})
+                                        .get('schema', {}))
+                resolved = resolve_ref(resp_schema)
+                resp_props = resolved.get('properties', {})
+                
+                for fname in resp_props:
+                    fl = fname.lower()
+                    if 'access_token' in fl or fl == 'token' or 'jwt' in fl:
+                        model['auth_response']['token_field'] = fname
+                    elif 'refresh' in fl:
+                        model['auth_response']['refresh_field'] = fname
+                    elif 'token_type' in fl:
+                        model['auth_response']['token_type_field'] = fname
+        
+        return model
+    
+    # ── Détection automatique des routes d'authentification ──────────────────
+    
+    def detect_auth_routes(self, spec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Analyse la spec OpenAPI et détecte automatiquement les routes
+        d'enregistrement et de connexion en cherchant des patterns
+        dans les paths, tags, operationId et descriptions.
+
+        Retourne un dict avec les routes trouvées et leurs schémas.
+        
+        Args:
+            spec: Optional spec dict. If None, uses self._spec
+            
+        Returns:
+            {
+                'register': {'path': '/api/v1/auth/register', 'method': 'POST', 'schema': {...}},
+                'login':    {'path': '/api/v1/auth/login', 'method': 'POST', 'schema': {...}},
+                'refresh':  {'path': '/api/v1/auth/refresh', 'method': 'POST', 'schema': {...}},
+            }
+        """
+        spec = spec or self._spec
+        if not spec:
+            return {'register': None, 'login': None, 'refresh': None}
+        
+        auth_routes = {
+            'register': None,   # Route pour créer un compte
+            'login':    None,   # Route pour se connecter
+            'refresh':  None,   # Route pour rafraîchir le token (optionnel)
+        }
+
+        # Patterns de détection pour chaque type de route
+        register_patterns = [
+            'register', 'signup', 'sign-up', 'sign_up',
+            'create_account', 'createaccount', 'inscription'
+        ]
+        login_patterns = [
+            'login', 'signin', 'sign-in', 'sign_in',
+            'token', 'authenticate', 'connexion', 'auth'
+        ]
+        refresh_patterns = [
+            'refresh', 'refresh_token', 'refreshtoken', 'token/refresh'
+        ]
+
+        paths = spec.get('paths', {})
+
+        for path, methods in paths.items():
+            path_lower = path.lower()
+
+            for method, operation in methods.items():
+                if method.upper() not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
+                    continue
+
+                # Concaténer tous les identifiants de l'opération pour la recherche
+                op_id   = operation.get('operationId', '').lower()
+                summary = operation.get('summary', '').lower()
+                tags    = ' '.join(operation.get('tags', [])).lower()
+                search_text = f"{path_lower} {op_id} {summary} {tags}"
+
+                # Détecter register (POST uniquement)
+                if method.upper() == 'POST' and auth_routes['register'] is None:
+                    if any(p in search_text for p in register_patterns):
+                        auth_routes['register'] = {
+                            'path':   path,
+                            'method': method.upper(),
+                            'schema': self._extract_request_schema(operation, spec)
+                        }
+
+                # Détecter login (POST uniquement)
+                if method.upper() == 'POST' and auth_routes['login'] is None:
+                    # Éviter de confondre avec register
+                    if (any(p in search_text for p in login_patterns) and
+                        not any(p in search_text for p in register_patterns)):
+                        auth_routes['login'] = {
+                            'path':   path,
+                            'method': method.upper(),
+                            'schema': self._extract_request_schema(operation, spec)
+                        }
+
+                # Détecter refresh
+                if method.upper() == 'POST' and auth_routes['refresh'] is None:
+                    if any(p in search_text for p in refresh_patterns):
+                        auth_routes['refresh'] = {
+                            'path':   path,
+                            'method': method.upper(),
+                            'schema': self._extract_request_schema(operation, spec)
+                        }
+
+        return auth_routes
+
+    def _extract_request_schema(self, operation: Dict[str, Any], spec: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Extrait le schéma du body de requête depuis une opération OpenAPI.
+        Résout les $ref si nécessaire.
+        Retourne un dict {field_name: field_type} ou {} si absent.
+        """
+        try:
+            request_body = operation.get('requestBody', {})
+            content      = request_body.get('content', {})
+            json_content = content.get('application/json', {})
+            schema_ref   = json_content.get('schema', {})
+
+            # Résoudre les $ref
+            if '$ref' in schema_ref:
+                ref_path  = schema_ref['$ref'].lstrip('#/').split('/')
+                schema    = spec
+                for part in ref_path:
+                    schema = schema.get(part, {})
+            else:
+                schema = schema_ref
+
+            properties = schema.get('properties', {})
+            required   = schema.get('required', [])
+
+            return {
+                'properties': {k: v.get('type', 'string')
+                             for k, v in properties.items()},
+                'required':   required
+            }
+        except Exception:
+            return {'properties': {}, 'required': []}
+
+    def detect_protected_routes(self, spec: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        """
+        Retourne la liste des paths qui nécessitent une authentification
+        (ont un securityRequirement ou un tag auth-like).
+        
+        Args:
+            spec: Optional spec dict. If None, uses self._spec
+            
+        Returns:
+            List of {'path': str, 'method': str} dicts
+        """
+        spec = spec or self._spec
+        if not spec:
+            return []
+        
+        protected = []
+        global_security = spec.get('security', [])
+
+        for path, methods in spec.get('paths', {}).items():
+            for method, operation in methods.items():
+                if method.upper() not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
+                    continue
+
+                op_security = operation.get('security', global_security)
+
+                # Route protégée si security est défini et non vide
+                if op_security and op_security != [{}]:
+                    protected.append({'path': path, 'method': method.upper()})
+
+        return protected
