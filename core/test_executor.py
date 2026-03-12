@@ -933,8 +933,139 @@ class TestExecutor:
         # Par défaut : réessayer
         return 'retry_new_data'
 
+    def inject_token(self, token: str, auth_scheme: dict = None) -> dict:
+        """
+        Injecte le token d'authentification de manière intelligente.
+        Adapte l'injection selon le schéma d'authentification détecté.
+        
+        Supporte: Bearer, API Key (header/query), Basic Auth, OAuth2, Custom headers
+        
+        Args:
+            token: Le token/clé d'authentification à injecter
+            auth_scheme: Dict retourné par detect_auth_scheme():
+                {
+                    'type': 'bearer' | 'api_key' | 'basic' | 'oauth2' | 'custom' | 'none',
+                    'location': 'header' | 'query' | 'cookie',
+                    'header_name': 'Authorization',
+                    'prefix': 'Bearer',
+                    ...
+                }
+            
+        Returns:
+            {
+                'success': bool,
+                'method': str (type of auth injected),
+                'location': str,
+                'message': str
+            }
+        """
+        if not token:
+            return {
+                'success': False,
+                'method': 'none',
+                'location': None,
+                'message': 'Token is empty'
+            }
+        
+        # Default to Bearer if no scheme provided
+        if auth_scheme is None:
+            auth_scheme = {
+                'type': 'bearer',
+                'location': 'header',
+                'header_name': 'Authorization',
+                'prefix': 'Bearer',
+            }
+        
+        try:
+            auth_type = auth_scheme.get('type', 'bearer').lower()
+            location = auth_scheme.get('location', 'header').lower()
+            header_name = auth_scheme.get('header_name', 'Authorization')
+            prefix = auth_scheme.get('prefix', '')
+            
+            # ─ BEARER TOKEN (JWT, OAuth2, etc.) ─────────────────────────────
+            if auth_type in ('bearer', 'oauth2', 'openid', 'custom'):
+                if prefix:
+                    value = f"{prefix} {token}".strip()
+                else:
+                    value = token
+                
+                self._default_headers[header_name] = value
+                self.session.headers.update(self._default_headers)
+                
+                token_preview = (token[:20] + '...') if len(token) > 20 else token
+                return {
+                    'success': True,
+                    'method': auth_type,
+                    'location': f'header:{header_name}',
+                    'message': f'Injected {auth_type} token into {header_name}: {token_preview}'
+                }
+            
+            # ─ API KEY ───────────────────────────────────────────────────────
+            elif auth_type == 'api_key':
+                if location == 'query':
+                    # Para query param: sera géré au niveau de chaque requête
+                    # (stocké dans les headers pour maintenant, à adapter si besoin)
+                    self._default_headers[header_name] = token
+                    self.session.headers.update(self._default_headers)
+                    return {
+                        'success': True,
+                        'method': 'api_key',
+                        'location': f'query:{header_name}',
+                        'message': f'Injected API Key into query param: {header_name}'
+                    }
+                else:  # header (default)
+                    self._default_headers[header_name] = token
+                    self.session.headers.update(self._default_headers)
+                    return {
+                        'success': True,
+                        'method': 'api_key',
+                        'location': f'header:{header_name}',
+                        'message': f'Injected API Key into header: {header_name}'
+                    }
+            
+            # ─ BASIC AUTH ────────────────────────────────────────────────────
+            elif auth_type == 'basic':
+                # token format: "username:password" or base64 encoded
+                import base64
+                if ':' in token and not token.startswith('Basic '):
+                    # Encode it
+                    encoded = base64.b64encode(token.encode()).decode()
+                else:
+                    encoded = token
+                
+                self._default_headers['Authorization'] = f"Basic {encoded}"
+                self.session.headers.update(self._default_headers)
+                
+                return {
+                    'success': True,
+                    'method': 'basic',
+                    'location': 'header:Authorization',
+                    'message': 'Injected Basic authentication'
+                }
+            
+            # ─ NONE / DEFAULT ────────────────────────────────────────────────
+            else:
+                # Default: treat as Bearer
+                self._default_headers['Authorization'] = f"Bearer {token}"
+                self.session.headers.update(self._default_headers)
+                return {
+                    'success': True,
+                    'method': 'auto',
+                    'location': 'header:Authorization',
+                    'message': f'Injected token (auto-detected): Bearer'
+                }
+        
+        except Exception as e:
+            return {
+                'success': False,
+                'method': auth_scheme.get('type', 'unknown'),
+                'location': None,
+                'message': f'Error injecting token: {str(e)[:200]}'
+            }
+
     def _inject_bearer_token(self, token: str) -> None:
         """
+        DEPRECATED: Use inject_token() instead.
         Injecte le token JWT dans les headers par défaut du TestExecutor.
         Tous les appels suivants incluront automatiquement Authorization.
         

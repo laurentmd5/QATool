@@ -1077,3 +1077,181 @@ class OpenAPIParser:
                     protected.append({'path': path, 'method': method.upper()})
 
         return protected
+    
+    def detect_auth_scheme(self, spec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Détecte le schéma d'authentification utilisé par l'API.
+        
+        Analyse les securitySchemes dans la spec et détermine:
+        - Type: 'bearer' | 'api_key' | 'basic' | 'oauth2' | 'custom' | 'none'
+        - Localisation: 'header' | 'query' | 'cookie' | 'unknown'
+        - Nom du header/param: ex: 'Authorization', 'X-API-Key', etc.
+        - Prefix: ex: 'Bearer', 'Token', etc.
+        
+        Args:
+            spec: Optional spec dict. If None, uses self._spec
+            
+        Returns:
+            {
+                'type': 'bearer',           # Type d'auth détecté
+                'location': 'header',       # Où injecter
+                'header_name': 'Authorization',  # Nom du header/param
+                'prefix': 'Bearer',         # Préfixe (Bearer, Token, etc.)
+                'scheme_name': 'bearerAuth',  # Nom du scheme dans spec
+                'confidence': 0.95,         # Confiance [0-1]
+                'description': 'HTTP Bearer token'
+            }
+        """
+        spec = spec or self._spec
+        if not spec:
+            return {
+                'type': 'none',
+                'location': None,
+                'header_name': None,
+                'prefix': None,
+                'scheme_name': None,
+                'confidence': 0.0,
+                'description': 'No spec loaded'
+            }
+        
+        result = {
+            'type': 'none',
+            'location': None,
+            'header_name': None,
+            'prefix': None,
+            'scheme_name': None,
+            'confidence': 0.0,
+            'description': 'Not detected'
+        }
+        
+        try:
+            # OpenAPI 3.0+: securitySchemes en components
+            if 'components' in spec:
+                schemes = spec.get('components', {}).get('securitySchemes', {})
+            # Swagger 2.0: securityDefinitions au root
+            elif 'securityDefinitions' in spec:
+                schemes = spec.get('securityDefinitions', {})
+            else:
+                return result
+            
+            if not schemes:
+                return result
+            
+            # Analyser chaque schéma de sécurité disponible
+            for scheme_name, scheme_obj in schemes.items():
+                scheme_type = scheme_obj.get('type', '').lower()
+                
+                # ─ TYPE: HTTP (Bearer, Basic, custom) ─────────────────────
+                if scheme_type == 'http':
+                    bearer_scheme = scheme_obj.get('scheme', '').lower()
+                    
+                    if bearer_scheme == 'bearer':
+                        return {
+                            'type': 'bearer',
+                            'location': 'header',
+                            'header_name': 'Authorization',
+                            'prefix': 'Bearer',
+                            'scheme_name': scheme_name,
+                            'confidence': 0.99,
+                            'description': 'HTTP Bearer token (JWT or similar)'
+                        }
+                    elif bearer_scheme == 'basic':
+                        return {
+                            'type': 'basic',
+                            'location': 'header',
+                            'header_name': 'Authorization',
+                            'prefix': 'Basic',
+                            'scheme_name': scheme_name,
+                            'confidence': 0.99,
+                            'description': 'HTTP Basic authentication'
+                        }
+                    else:
+                        # Custom HTTP scheme (e.g., "Token", "Digest")
+                        return {
+                            'type': 'custom',
+                            'location': 'header',
+                            'header_name': 'Authorization',
+                            'prefix': bearer_scheme.capitalize(),
+                            'scheme_name': scheme_name,
+                            'confidence': 0.85,
+                            'description': f'Custom HTTP scheme: {bearer_scheme}'
+                        }
+                
+                # ─ TYPE: APIKEYHEADER / APIKEY ──────────────────────────
+                elif scheme_type == 'apikey':
+                    param_name = scheme_obj.get('name', 'X-API-Key')
+                    param_in = scheme_obj.get('in', 'header').lower()
+                    
+                    return {
+                        'type': 'api_key',
+                        'location': param_in,  # 'header' or 'query'
+                        'header_name': param_name,
+                        'prefix': None,  # API Keys don't use prefix typically
+                        'scheme_name': scheme_name,
+                        'confidence': 0.99,
+                        'description': f'API Key in {param_in}: {param_name}'
+                    }
+                
+                # ─ TYPE: OAUTH2 ─────────────────────────────────────────
+                elif scheme_type == 'oauth2':
+                    # OAuth2 typically uses Bearer token in Authorization header
+                    return {
+                        'type': 'oauth2',
+                        'location': 'header',
+                        'header_name': 'Authorization',
+                        'prefix': 'Bearer',
+                        'scheme_name': scheme_name,
+                        'confidence': 0.95,
+                        'description': 'OAuth 2.0 with Bearer token'
+                    }
+                
+                # ─ TYPE: OPENID CONNECT ─────────────────────────────────
+                elif scheme_type == 'openidconnect':
+                    return {
+                        'type': 'openid',
+                        'location': 'header',
+                        'header_name': 'Authorization',
+                        'prefix': 'Bearer',
+                        'scheme_name': scheme_name,
+                        'confidence': 0.95,
+                        'description': 'OpenID Connect with Bearer token'
+                    }
+            
+            # Si aucun scheme spécifique ne correspond, chercher des patterns
+            # dans les noms (ex: "bearerAuth", "api_key", etc.)
+            for scheme_name in schemes.keys():
+                sch_lower = scheme_name.lower()
+                
+                if 'bearer' in sch_lower:
+                    return {
+                        'type': 'bearer',
+                        'location': 'header',
+                        'header_name': 'Authorization',
+                        'prefix': 'Bearer',
+                        'scheme_name': scheme_name,
+                        'confidence': 0.80,
+                        'description': 'Bearer token detected from scheme name'
+                    }
+                elif 'api' in sch_lower and 'key' in sch_lower:
+                    return {
+                        'type': 'api_key',
+                        'location': 'header',
+                        'header_name': 'X-API-Key',
+                        'prefix': None,
+                        'scheme_name': scheme_name,
+                        'confidence': 0.75,
+                        'description': 'API Key detected from scheme name'
+                    }
+            
+            return result
+            
+        except Exception as e:
+            return {
+                'type': 'error',
+                'location': None,
+                'header_name': None,
+                'prefix': None,
+                'scheme_name': None,
+                'confidence': 0.0,
+                'description': f'Error detecting auth scheme: {str(e)[:50]}'
+            }

@@ -850,6 +850,36 @@ def run_openapi():
                                 "type": "auth_success",
                                 "message": f"✅ JWT obtenu ({token_preview}) — {attempts} tentative(s) — injecté dans tous les appels"
                             })
+                            
+                            # ✅ CRITICAL FIX: Injecter le token de manière intelligente
+                            try:
+                                # Détecter le schéma d'auth depuis la spec
+                                auth_scheme = parser.detect_auth_scheme(spec)
+                                
+                                # Injecter le token dans executor (avant les 35 tests!)
+                                injection_result = executor.inject_token(
+                                    token=auth_result['token'],
+                                    auth_scheme=auth_scheme
+                                )
+                                
+                                # Logger l'injection
+                                if injection_result['success']:
+                                    yield sse_event({
+                                        "type": "status",
+                                        "message": f"🔑 {injection_result['message']}"
+                                    })
+                                else:
+                                    yield sse_event({
+                                        "type": "status",
+                                        "message": f"⚠️ Injection failed: {injection_result['message']}"
+                                    })
+                            except Exception as inject_err:
+                                # Fallback: utiliser Bearer par défaut
+                                executor.inject_token(auth_result['token'])
+                                yield sse_event({
+                                    "type": "status",
+                                    "message": f"ℹ️ Token injected (Bearer - fallback)"
+                                })
                         else:
                             yield sse_event({
                                 "type": "auth_warning",
@@ -862,6 +892,36 @@ def run_openapi():
                             "message": f"⚠️ Erreur authentification : {str(e)[:100]}"
                         })
                         executor = TestExecutor(base_url, auth_config=auth_config)
+                    
+                    # ✅ CRITICAL FIX: Exclure les routes d'authentification du plan de test
+                    # Parce qu'elles ont déjà été testées lors de run_auth_flow()
+                    if auth_result.get('success'):
+                        auth_endpoints = set()
+                        if auth_routes.get('register'):
+                            auth_endpoints.add(auth_routes['register']['path'].lower())
+                        if auth_routes.get('login'):
+                            auth_endpoints.add(auth_routes['login']['path'].lower())
+                        if auth_routes.get('refresh'):
+                            auth_endpoints.add(auth_routes['refresh']['path'].lower())
+                        
+                        # Filtrer les steps pour exclure les routes d'authentification
+                        filtered_steps = []
+                        for step_def in steps:
+                            endpoint = step_def.get('endpoint', '').lower()
+                            # Vérifier si ce step est une route d'auth
+                            is_auth_route = any(
+                                endpoint.startswith(auth_ep) or 
+                                endpoint == auth_ep 
+                                for auth_ep in auth_endpoints
+                            )
+                            if not is_auth_route:
+                                filtered_steps.append(step_def)
+                        
+                        steps = filtered_steps
+                        yield sse_event({
+                            "type": "status",
+                            "message": f"✂️ Filtrage : {len(filtered_steps)} tests restants (auth exclue)"
+                        })
                 else:
                     yield sse_event({
                         "type": "status",
@@ -872,7 +932,8 @@ def run_openapi():
                 executor = TestExecutor(base_url, auth_config=auth_config)
             
             # ─ 4. Exécution step par step ────────────────────────────────
-            # (executor est déjà initialisé avec le token JWT injecté si applicable)
+            # (executor est maintenant initialisé avec le token JWT injecté intelligemment)
+            # Token injection: Bearer, API Key, Basic, OAuth2, ou custom scheme adapté
             
             all_results = []
             for i, step_def in enumerate(steps):
