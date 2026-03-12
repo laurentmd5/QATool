@@ -185,6 +185,7 @@ export async function runStandard() {
   const key = query('#apiKey').value.trim();
   const scenario = query('#scenarioInput').value.trim();
   if (!url || !scenario) return alert('URL et scénario requis');
+  if (!key) return alert('⚠️ Clé API Gemini requise. Saisissez-la dans le champ "Clé API Gemini"');
 
   clearResults();
   disableButtons(true);
@@ -395,6 +396,7 @@ export async function runSecurity() {
   const mode = document.querySelector('input[name="secMode"]:checked').value;
   
   if (!url) return alert('URL requise');
+  if (!key) return alert('⚠️ Clé API Gemini requise. Saisissez-la dans le champ "Clé API Gemini"');
 
   clearResults();
   disableButtons(true);
@@ -573,6 +575,7 @@ export async function runSentinel() {
   const key = query('#apiKey').value.trim();
   const scenario = query('#sentinelScenario').value.trim();
   if (!url || !scenario) return alert('URL et scénario requis');
+  if (!key) return alert('⚠️ Clé API Gemini requise. Saisissez-la dans le champ "Clé API Gemini"');
 
   clearResults();
   disableButtons(true);
@@ -674,6 +677,7 @@ export async function runOpenAPI() {
   const enrich = query('#enrichCheck').checked;
 
   if (!url) return alert('URL requise');
+  if (!key) return alert('⚠️ Clé API Gemini requise. Saisissez-la dans le champ "Clé API Gemini"');
 
   // ── Routing : fichier local OU URL ────────────────────────────────
   if (window.openApiFileContent) {

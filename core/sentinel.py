@@ -135,9 +135,25 @@ class SentinelRunner:
             os.remove(self.baseline_path)
 
     def run_with_sentinel(self, test_plan: dict,
-                          progress_callback: Optional[Callable] = None) -> dict:
+                          progress_callback: Optional[Callable] = None,
+                          auth_routes: Optional[dict] = None,
+                          api_model: Optional[dict] = None,
+                          agent = None,
+                          spec: Optional[dict] = None,
+                          parser = None) -> dict:
         """
         Exécute les tests et retourne un rapport complet avec détection de régressions.
+        
+        ✅ Version 2.0 : Support authentification avant baseline
+        
+        Args:
+            test_plan: Plan de test généré
+            progress_callback: Callback de progression
+            auth_routes: Routes d'authentification détectées
+            api_model: Modèle d'API analysé
+            agent: GeminiAgent instance
+            spec: Spec OpenAPI complète
+            parser: OpenAPIParser instance
         
         Returns:
             dict avec keys: results, regressions, snapshot, baseline_info, summary
@@ -145,15 +161,84 @@ class SentinelRunner:
         # Import local pour éviter les dépendances circulaires
         import requests
         from urllib.parse import urljoin
+        from core.test_executor import TestExecutor
 
         steps = test_plan.get("steps", [])
         total = len(steps)
         current_snapshot = BaselineSnapshot(self.base_url, test_plan.get("scenario_title", ""))
         results = []
 
-        # Exécution des steps avec collecte de métriques enrichies
+        # ─ PHASE 1: AUTHENTIFICATION AVANT LA BASELINE ─────────────────────
+        # Même logique que /run/openapi
         session = requests.Session()
         session.headers.update({"User-Agent": "QA-Gemini-Sentinel/1.0"})
+        
+        if auth_routes and auth_routes.get('login') and api_model and parser:
+            # Créer executor temporaire pour l'authentification
+            temp_executor = TestExecutor(self.base_url)
+            
+            try:
+                # Exécuter le flux d'authentification intelligent
+                auth_result = temp_executor.run_auth_flow(
+                    auth_routes=auth_routes,
+                    agent=agent,
+                    api_model=api_model,
+                    app_context=spec.get('info', {}).get('description', '') if spec else '',
+                    max_attempts=3
+                )
+                
+                # Si auth réussit, injecter le token
+                if auth_result.get('success'):
+                    try:
+                        auth_scheme = parser.detect_auth_scheme(spec) if spec else {'type': 'bearer', 'location': 'header', 'header_name': 'Authorization', 'prefix': 'Bearer'}
+                        injection_result = temp_executor.inject_token(
+                            token=auth_result['token'],
+                            auth_scheme=auth_scheme
+                        )
+                        
+                        # Copier les headers authentifiés vers la session sentinel
+                        session.headers.update(temp_executor.session.headers)
+                        
+                    except Exception as inject_err:
+                        # Fallback: injection simple Bearer
+                        session.headers['Authorization'] = f"Bearer {auth_result['token']}"
+                
+                else:
+                    # Auth échouée - continuer quand même mais résultats seront compromis
+                    pass
+                    
+            except Exception as auth_err:
+                # Si l'auth échoue, continuer quand même (baseline sera sans auth)
+                pass
+            
+            # ✂️ Exclure les routes d'authentification du plan
+            # Parce qu'elles ont déjà été testées dans run_auth_flow()
+            auth_endpoints = set()
+            if auth_routes.get('register'):
+                auth_endpoints.add(auth_routes['register']['path'].lower())
+            if auth_routes.get('login'):
+                auth_endpoints.add(auth_routes['login']['path'].lower())
+            if auth_routes.get('refresh'):
+                auth_endpoints.add(auth_routes['refresh']['path'].lower())
+            
+            # Filtrer les steps
+            filtered_steps = []
+            for step_def in steps:
+                endpoint = step_def.get('endpoint', '').lower()
+                # Vérifier si ce step est une route d'auth
+                is_auth_route = any(
+                    endpoint.startswith(auth_ep) or 
+                    endpoint == auth_ep 
+                    for auth_ep in auth_endpoints
+                )
+                if not is_auth_route:
+                    filtered_steps.append(step_def)
+            
+            steps = filtered_steps
+        
+        # Mettre à jour le total après filtrage
+        total = len(steps)
+        
         last_response = None
         last_json = None
 
@@ -282,8 +367,8 @@ class SentinelRunner:
 
         # Résumé
         passed = sum(1 for r in results if r.get("status") == "PASS")
-        regressions_critical = [r for r in regressions if r.get("severity") == "CRITICAL"]
-        regressions_warnings = [r for r in regressions if r.get("severity") == "WARNING"]
+        regressions_critical = [r for r in regressions if r.severity == "CRITICAL"]
+        regressions_warnings = [r for r in regressions if r.severity == "WARNING"]
 
         summary = {
             "total_steps": len(results),

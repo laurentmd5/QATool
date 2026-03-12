@@ -357,14 +357,34 @@ def run_security_v2():
 # ─── RUN SENTINEL ─────────────────────────────────────────────────────────────
 @app.route("/run/sentinel")
 def run_sentinel():
+    """
+    SSE stream: Exécute Sentinel avec authentification intelligente AVANT baseline.
+    
+    ✅ Version 2.0 : Support authentification + JWT injection
+    Même flux que /run/openapi mais capture une baseline au lieu de tester
+    """
     base_url = request.args.get("url", "").strip()
     api_key = request.args.get("key", "").strip() or os.environ.get("GEMINI_API_KEY", "")
     scenario = request.args.get("scenario", "").strip()
-    auth_config = get_auth_config()
 
     def generate():
         try:
-            # Génération du plan de test
+            from core.openapi_parser import OpenAPIParser
+            
+            # ─ 1. Charger la spec OpenAPI ──────────────────────────────────
+            parser = OpenAPIParser(base_url)
+            try:
+                # Essayer auto-découverte
+                found = parser.auto_discover()
+                if not found:
+                    yield sse_event({"type": "warning", "message": "Spec auto-découverte échouée — spécifiez spec_url"})
+                    spec = None
+                else:
+                    spec = parser._spec
+            except:
+                spec = None
+            
+            # ─ 2. Génération du plan de test ───────────────────────────────
             agent = GeminiAgent(api_key)
             test_plan = agent.generate_test_plan(scenario, base_url)
             steps = test_plan.get("steps", [])
@@ -375,191 +395,123 @@ def run_sentinel():
                 "total": len(steps),
             })
 
-            # Exécution avec Sentinel
+            # ─ 3. Détection d'authentification ──────────────────────────────
+            auth_routes = None
+            api_model = None
+            sentinel_spec = None
+            
+            if spec:
+                auth_routes = parser.detect_auth_routes(spec)
+                protected_routes = parser.detect_protected_routes(spec)
+                
+                has_auth_routes = auth_routes and auth_routes.get('login') is not None
+                has_protected = len(protected_routes) > 0
+                
+                if has_auth_routes and has_protected:
+                    yield sse_event({
+                        "type": "status",
+                        "message": "🔐 Routes d'authentification détectées"
+                    })
+                    
+                    api_model = parser.analyze_api_model(spec)
+                    yield sse_event({
+                        "type": "status",
+                        "message": f"🔍 Modèle détecté : {api_model.get('identifier_type') or 'inconnu'}"
+                    })
+                    
+                    sentinel_spec = spec
+
+            # ─ 4. Exécution Sentinel avec authentification ──────────────────
             sentinel = SentinelRunner(base_url)
-            results_buffer = []
+            
+            try:
+                result = sentinel.run_with_sentinel(
+                    test_plan=test_plan,
+                    auth_routes=auth_routes,
+                    api_model=api_model,
+                    agent=agent,
+                    spec=sentinel_spec,
+                    parser=parser
+                )
+                
+                all_results = result.get("results", [])
+                regressions = result.get("regressions", [])
+                baseline_info = result.get("baseline_info", {})
+                summary = result.get("summary", {})
+                
+            except Exception as sentinel_err:
+                yield sse_event({
+                    "type": "error",
+                    "message": f"Erreur Sentinel : {str(sentinel_err)[:200]}"
+                })
+                return
 
-            def on_progress(result, idx, total):
-                results_buffer.append(result)
-
-            # Lancer l'exécution complète (streaming manuel)
-            import requests as req_lib
-            from urllib.parse import urljoin
-            from core.sentinel import BaselineSnapshot
-
-            session = req_lib.Session()
-            session.headers.update({"User-Agent": "QA-Gemini-Sentinel/1.0"})
-            last_response = None
-            last_json = None
-            current_snapshot = BaselineSnapshot(base_url, test_plan.get("scenario_title", ""))
-            all_results = []
-
-            for i, step_def in enumerate(steps):
-                action = step_def.get("action", "")
-                endpoint = step_def.get("endpoint", "/")
-                start_ts = time.time()
-                result = {
-                    "step": step_def.get("step", i + 1),
-                    "action": action,
-                    "description": step_def.get("description", ""),
-                    "status": "SKIP",
-                    "message": "",
-                    "duration_ms": 0,
-                    "response_status": None,
-                    "body_size": 0,
-                    "json_keys": [],
-                }
-
-                try:
-                    if action in ("GET_REQUEST", "POST_REQUEST", "PUT_REQUEST", "DELETE_REQUEST"):
-                        method = action.replace("_REQUEST", "")
-                        url = urljoin(base_url.rstrip("/") + "/", endpoint.lstrip("/"))
-                        kwargs = {"timeout": 10, "verify": False, "allow_redirects": True}
-                        if step_def.get("data") and action in ("POST_REQUEST", "PUT_REQUEST"):
-                            kwargs["json"] = step_def["data"]
-
-                        resp = session.request(method, url, **kwargs)
-                        last_response = resp
-                        dur = int((time.time() - start_ts) * 1000)
-
-                        body_size = len(resp.content)
-                        json_keys = []
-                        try:
-                            bj = resp.json()
-                            json_keys = list(bj.keys()) if isinstance(bj, dict) else []
-                            last_json = bj
-                        except Exception:
-                            last_json = None
-
-                        current_snapshot.add_step(
-                            endpoint=endpoint, method=method,
-                            status_code=resp.status_code, duration_ms=dur,
-                            body_size=body_size, json_keys=json_keys,
-                        )
-
-                        result.update({
-                            "status": "PASS",
-                            "response_status": resp.status_code,
-                            "duration_ms": dur,
-                            "body_size": body_size,
-                            "json_keys": json_keys,
-                            "message": f"{method} {endpoint} → {resp.status_code} ({dur}ms)",
-                        })
-
-                    elif action == "CHECK_STATUS" and last_response:
-                        expected = step_def.get("expected_status", 200)
-                        actual = last_response.status_code
-                        passed = actual == expected
-                        result.update({"status": "PASS" if passed else "FAIL",
-                                       "response_status": actual,
-                                       "message": f"HTTP {actual} {'= ✓' if passed else f'≠ {expected} ✗'}"})
-
-                    elif action == "CHECK_CONTENT" and last_response:
-                        text = step_def.get("text", "")
-                        found = text.lower() in last_response.text.lower()
-                        result.update({"status": "PASS" if found else "FAIL",
-                                       "message": f"'{text}' {'trouvé ✓' if found else 'introuvable ✗'}"})
-                    else:
-                        result["status"] = "PASS"
-                        result["message"] = f"Action '{action}'"
-
-                except Exception as e:
-                    result["status"] = "ERROR"
-                    result["message"] = str(e)[:100]
-
-                result["duration_ms"] = result.get("duration_ms") or int((time.time() - start_ts) * 1000)
-                all_results.append(result)
+            # ─ 5. Streaming des résultats ──────────────────────────────────
+            for result in all_results:
                 yield sse_event({"type": "step", "result": result})
-                time.sleep(0.05)
-
-            # Comparaison baseline
-            baseline = sentinel.load_baseline()
-            regressions = []
-            baseline_info = None
-
-            if baseline:
-                regressions = sentinel._compare(baseline, current_snapshot)
-                baseline_info = {
-                    "exists": True,
-                    "created_at": baseline.created_at,
-                    "plan_title": baseline.plan_title,
-                    "steps_count": len(baseline.steps),
-                }
-            else:
-                sentinel.save_baseline(current_snapshot)
-                baseline_info = {
-                    "exists": False,
-                    "message": "Baseline créée — référence pour les prochains tests",
-                }
-
-            passed = sum(1 for r in all_results if r.get("status") == "PASS")
-            reg_list = [r.to_dict() for r in regressions]
-            reg_critical = sum(1 for r in reg_list if r.get("severity") == "CRITICAL")
-            reg_warn = sum(1 for r in reg_list if r.get("severity") == "WARNING")
-
-            health = "HEALTHY"
-            if reg_critical > 0 or sum(1 for r in all_results if r.get("status") == "FAIL") > 2:
-                health = "CRITICAL"
-            elif reg_warn > 0 or sum(1 for r in all_results if r.get("status") == "FAIL") > 0:
-                health = "DEGRADED"
-
-            # Envoyer notifications si régressions critiques (optionnel)
+            
+            # ─ 6. Rapportage des régressions ───────────────────────────────
+            reg_critical = sum(1 for r in regressions if isinstance(r, dict) and r.get("severity") == "CRITICAL")
+            reg_warn = sum(1 for r in regressions if isinstance(r, dict) and r.get("severity") == "WARNING")
+            
+            # Notifications si régressions critiques
             if reg_critical > 0:
                 try:
-                    notifier = Notifier()  # Charger depuis qa_gemini.yml
+                    notifier = Notifier()
                     if notifier._slack or notifier._discord or notifier._email:
-                        summary = {
-                            "health_status": health,
-                            "total_steps": len(all_results),
-                            "passed": passed,
-                            "failed": sum(1 for r in all_results if r.get("status") in ("FAIL", "ERROR")),
-                            "regressions_total": len(reg_list),
+                        summary_dict = {
+                            "health_status": summary.get("health_status", "UNKNOWN"),
+                            "total_steps": summary.get("total_steps", 0),
+                            "passed": summary.get("passed", 0),
+                            "failed": summary.get("failed", 0),
+                            "regressions_total": summary.get("regressions_total", 0),
                             "regressions_critical": reg_critical,
                             "regressions_warning": reg_warn,
                         }
-                        notifier.notify_sentinel_critical(base_url, reg_list, summary)
+                        notifier.notify_sentinel_critical(base_url, regressions, summary_dict)
                 except Exception:
-                    pass  # Notifications optionnels
+                    pass
 
-            # Save to history
+            # Sauvegarder en historique
             if history_db:
                 try:
-                    summary = {
-                        "total": len(all_results),
-                        "passed": passed,
-                        "failed": sum(1 for r in all_results if r.get("status") in ("FAIL", "ERROR")),
-                        "regressions": len(reg_list),
-                        "success_rate": (passed / len(all_results) * 100) if all_results else 0,
+                    history_summary = {
+                        "total": summary.get("total_steps", 0),
+                        "passed": summary.get("passed", 0),
+                        "failed": summary.get("failed", 0),
+                        "regressions": summary.get("regressions_total", 0),
+                        "success_rate": (summary.get("passed", 0) / summary.get("total_steps", 1) * 100) if summary.get("total_steps", 0) > 0 else 0,
                     }
-                    sentinel_metrics = {
-                        "health_status": health,
-                        "regressions": len(reg_list),
-                        "critical_reg": reg_critical,
-                        "warning_reg": reg_warn,
-                    }
-                    history_db.save_run("SENTINEL", base_url, "Sentinel baseline", 0, summary, 
-                                       regressions=reg_list)
+                    history_db.save_run(
+                        "SENTINEL", 
+                        base_url, 
+                        f"Sentinel: {test_plan.get('scenario_title', 'Test')}", 
+                        0,
+                        history_summary,
+                        regressions=regressions
+                    )
                 except Exception:
-                    pass  # Ignore history failures
+                    pass
 
+            # Envoyer le rapport final
             yield sse_event({
                 "type": "done",
-                "regressions": reg_list,
+                "regressions": regressions,
                 "baseline_info": baseline_info,
                 "summary": {
-                    "total_steps": len(all_results),
-                    "passed": passed,
-                    "failed": sum(1 for r in all_results if r.get("status") in ("FAIL", "ERROR")),
-                    "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
-                    "regressions_total": len(reg_list),
+                    "total_steps": summary.get("total_steps", 0),
+                    "passed": summary.get("passed", 0),
+                    "failed": summary.get("failed", 0),
+                    "errors": summary.get("errors", 0),
+                    "regressions_total": summary.get("regressions_total", 0),
                     "regressions_critical": reg_critical,
                     "regressions_warning": reg_warn,
-                    "health_status": health,
+                    "health_status": summary.get("health_status", "UNKNOWN"),
                 },
             })
 
         except Exception as e:
-            yield sse_event({"type": "error", "message": str(e)})
+            yield sse_event({"type": "error", "message": str(e)[:200]})
 
     return Response(generate(), mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

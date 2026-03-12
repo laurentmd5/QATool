@@ -518,6 +518,28 @@ function initializeApp() {
     }
   }
   
+  // ──── RESTORE & PERSIST GEMINI API KEY ────────────────────────────────
+  // Restore Gemini API key from localStorage
+  const savedApiKey = localStorage.getItem('gemini_api_key');
+  const apiKeyInput = query('#apiKey');
+  if (savedApiKey && apiKeyInput) {
+    apiKeyInput.value = savedApiKey;
+  }
+  
+  // Save Gemini API key to localStorage whenever it changes
+  if (apiKeyInput) {
+    apiKeyInput.addEventListener('input', (e) => {
+      localStorage.setItem('gemini_api_key', e.target.value || '');
+    });
+    
+    // Also save on blur (just to be sure)
+    apiKeyInput.addEventListener('blur', (e) => {
+      if (e.target.value) {
+        localStorage.setItem('gemini_api_key', e.target.value);
+      }
+    });
+  }
+  
   // Welcome log
   clearLogs();
   log('QATool prêt', 'info');
