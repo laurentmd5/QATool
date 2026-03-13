@@ -570,6 +570,27 @@ function renderRegressions(regressions) {
   container.appendChild(list);
 }
 
+// ─── FIX 2: Icon & level pour les steps Sentinel ─────────────────────────────
+function getSentinelStepIcon(status) {
+  switch (status) {
+    case 'PASS':  return '✓'
+    case 'FAIL':  return '✗'
+    case 'ERROR': return '!'
+    case 'SKIP':  return '·'
+    default:      return '·'
+  }
+}
+
+function getSentinelStepLevel(status) {
+  switch (status) {
+    case 'PASS':  return 'success'
+    case 'FAIL':  return 'error'
+    case 'ERROR': return 'error'
+    case 'SKIP':  return 'info'    // ← gris, pas rouge
+    default:      return 'info'
+  }
+}
+
 export async function runSentinel() {
   const url = query('#baseUrl').value.trim();
   const key = query('#apiKey').value.trim();
@@ -606,8 +627,10 @@ export async function runSentinel() {
       setProgress((stepIdx/totalSteps)*100, 'sentinel');
       allResults.push(data.result);
       addStepRow(data.result, stepIdx);
-      log(`[${stepIdx}/${totalSteps}] ${data.result.description} — ${data.result.message}`,
-          data.result.status === 'PASS' ? 'success' : 'error');
+      // FIX 2: SKIP doit afficher · gris, pas ✗ rouge
+      const icon  = getSentinelStepIcon(data.result.status);
+      const level = getSentinelStepLevel(data.result.status);
+      log(`${icon} [${stepIdx}/${totalSteps}] ${data.result.description} — ${data.result.message}`, level);
     } else if (data.type === 'done') {
       renderSentinelStats(data.summary);
       showDownloadBar('sentinel');
@@ -628,6 +651,12 @@ export async function runSentinel() {
       if (data.baseline_info && !data.baseline_info.exists) {
         log('✅ Baseline créée — référence pour les prochains tests', 'success');
       }
+      
+      // ÉTAPE 4: Recharger la carte baseline après le run
+      if (window.reloadBaselineCard) {
+        window.reloadBaselineCard();
+      }
+      
       disableButtons(false);
       es.close();
     } else if (data.type === 'error') {

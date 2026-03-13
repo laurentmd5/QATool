@@ -291,44 +291,58 @@ class SentinelRunner:
                         response_snippet=resp.text[:200],
                     )
 
+                    # FIX 1: Status basé sur le code HTTP (200-299 = PASS, autre = FAIL)
+                    is_success = 200 <= resp.status_code < 300
                     step_result.update({
-                        "status": "PASS",
+                        "status": "PASS" if is_success else "FAIL",
                         "response_status": resp.status_code,
                         "duration_ms": duration_ms,
                         "body_size": body_size,
                         "json_keys": json_keys,
-                        "message": f"{method} {endpoint} → {resp.status_code} ({duration_ms}ms, {body_size}B)",
+                        "message": f"{method} {endpoint} → {resp.status_code} ({'✓' if is_success else '✗'}, {duration_ms}ms, {body_size}B)",
                     })
 
-                elif action == "CHECK_STATUS" and last_response:
-                    expected = step_def.get("expected_status", 200)
-                    actual = last_response.status_code
-                    passed = actual == expected
-                    step_result.update({
-                        "status": "PASS" if passed else "FAIL",
-                        "response_status": actual,
-                        "message": f"HTTP {actual} {'= ✓' if passed else f'≠ {expected} ✗'}",
-                    })
+                elif action == "CHECK_STATUS":
+                    if last_response:
+                        expected = step_def.get("expected_status", 200)
+                        actual = last_response.status_code
+                        passed = actual == expected
+                        step_result.update({
+                            "status": "PASS" if passed else "FAIL",
+                            "response_status": actual,
+                            "message": f"HTTP {actual} {'= ✓' if passed else f'≠ {expected} ✗'}",
+                        })
+                    else:
+                        step_result["status"] = "SKIP"
+                        step_result["message"] = "Pas de réponse précédente à vérifier"
 
-                elif action == "CHECK_CONTENT" and last_response:
-                    text = step_def.get("text", "")
-                    found = text.lower() in last_response.text.lower()
-                    step_result.update({
-                        "status": "PASS" if found else "FAIL",
-                        "message": f"'{text}' {'trouvé ✓' if found else 'introuvable ✗'}",
-                    })
+                elif action == "CHECK_CONTENT":
+                    if last_response:
+                        text = step_def.get("text", "")
+                        found = text.lower() in last_response.text.lower()
+                        step_result.update({
+                            "status": "PASS" if found else "FAIL",
+                            "message": f"'{text}' {'trouvé ✓' if found else 'introuvable ✗'}",
+                        })
+                    else:
+                        step_result["status"] = "SKIP"
+                        step_result["message"] = "Pas de réponse précédente à vérifier"
 
-                elif action == "CHECK_JSON_KEY" and last_json:
-                    key = step_def.get("key", "")
-                    present = key in last_json
-                    step_result.update({
-                        "status": "PASS" if present else "FAIL",
-                        "message": f"Clé '{key}' {'présente ✓' if present else 'absente ✗'}",
-                    })
+                elif action == "CHECK_JSON_KEY":
+                    if last_json:
+                        key = step_def.get("key", "")
+                        present = key in last_json
+                        step_result.update({
+                            "status": "PASS" if present else "FAIL",
+                            "message": f"Clé '{key}' {'présente ✓' if present else 'absente ✗'}",
+                        })
+                    else:
+                        step_result["status"] = "SKIP"
+                        step_result["message"] = "Pas de JSON précédent à analyser"
 
                 else:
                     step_result["status"] = "SKIP"
-                    step_result["message"] = f"Action '{action}' gérée"
+                    step_result["message"] = f"Action '{action}' non supportée"
 
             except requests.exceptions.ConnectionError:
                 step_result["status"] = "ERROR"
@@ -355,6 +369,7 @@ class SentinelRunner:
                 "exists": True,
                 "created_at": baseline.created_at,
                 "plan_title": baseline.plan_title,
+                "steps_count": len(baseline.steps),
             }
             regressions = self._compare(baseline, current_snapshot)
         else:
@@ -363,6 +378,8 @@ class SentinelRunner:
             baseline_info = {
                 "exists": False,
                 "message": "✅ Baseline créée — les prochaines exécutions seront comparées à cette référence.",
+                "steps_count": len(current_snapshot.steps),
+                "plan_title": current_snapshot.plan_title,
             }
 
         # Résumé

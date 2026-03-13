@@ -559,6 +559,43 @@ document.addEventListener('click', (e) => {
   }
 });
 
+// ─── ÉTAPE 4: Fonctions pour recharger la carte baseline après Sentinel ───────
+async function reloadBaselineCard() {
+  const url = query('#baseUrl')?.value || '';
+  if (!url) return;
+
+  try {
+    const res = await fetch(`/baseline/info?url=${encodeURIComponent(url)}`);
+    const info = await res.json();
+    updateBaselineInfo(info);
+  } catch (e) {
+    console.warn('Impossible de recharger la baseline:', e);
+  }
+}
+
+function updateBaselineInfo(info) {
+  const card = query('#baselineInfo');
+  if (!card) return;
+  
+  if (!info || !info.exists) {
+    card.className = 'baseline-card no-baseline';
+    card.innerHTML = `
+      <div class="baseline-status">⬤ Aucune baseline</div>
+      <div class="baseline-meta">La 1ère exécution créera la référence</div>`;
+  } else {
+    const d = new Date(info.created_at).toLocaleString('fr-FR');
+    card.className = 'baseline-card has-baseline';
+    card.innerHTML = `
+      <div class="baseline-status">⬤ Baseline active</div>
+      <div class="baseline-meta">Créée le ${d}</div>
+      <div class="baseline-meta">${info.steps_count ?? '?'} étapes · "${info.plan_title || 'Plan de surveillance'}"</div>`;
+  }
+}
+
+// Exposer globalement pour que le SSE handler puisse y accéder
+window.reloadBaselineCard = reloadBaselineCard;
+window.updateBaselineInfo = updateBaselineInfo;
+
 document.addEventListener('DOMContentLoaded', initializeApp);
 
 

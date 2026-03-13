@@ -355,6 +355,66 @@ def run_security_v2():
 
 
 # ─── RUN SENTINEL ─────────────────────────────────────────────────────────────
+def _build_sentinel_plan_from_spec(spec: dict, base_url: str, auth_routes: Optional[dict] = None) -> dict:
+    """
+    Construit un plan de surveillance STABLE depuis la spec OpenAPI.
+    UN step GET par endpoint — pas de Gemini, pas d'hallucination.
+    Plan identique à chaque exécution → comparaison baseline fiable.
+    """
+    import re
+    
+    steps = []
+    step_id = 1
+    paths = spec.get('paths', {})
+    
+    # Exclure les routes d'auth d'avance
+    auth_paths = set()
+    if auth_routes:
+        for route_key in ('register', 'login', 'refresh'):
+            r = auth_routes.get(route_key)
+            if r:
+                auth_paths.add(r['path'].lower())
+    
+    for path, methods in paths.items():
+        for method, operation in methods.items():
+            if method.upper() not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
+                continue
+            
+            # Pour le Sentinelle : surveiller seulement les GET
+            # Les POST/PUT/DELETE modifient l'état → non reproductibles
+            if method.upper() != 'GET':
+                continue
+            
+            # Exclure les routes d'auth
+            if path.lower() in auth_paths:
+                continue
+            
+            # Résoudre les path params avec des valeurs neutres
+            # ex: /users/{user_id} → /users/1
+            resolved_path = path
+            params = re.findall(r'\{(\w+)\}', path)
+            for param in params:
+                resolved_path = resolved_path.replace(f'{{{param}}}', '1')
+            
+            summary = operation.get('summary', '') or f"GET {path}"
+            
+            steps.append({
+                'step': step_id,
+                'action': 'GET_REQUEST',
+                'endpoint': resolved_path,
+                'description': summary,
+                'data': None,
+            })
+            step_id += 1
+    
+    title = spec.get('info', {}).get('title', 'API') + ' — Surveillance'
+    
+    return {
+        'scenario_title': title,
+        'steps': steps,
+    }
+
+
 @app.route("/run/sentinel")
 def run_sentinel():
     """
@@ -385,8 +445,26 @@ def run_sentinel():
                 spec = None
             
             # ─ 2. Génération du plan de test ───────────────────────────────
-            agent = GeminiAgent(api_key)
-            test_plan = agent.generate_test_plan(scenario, base_url)
+            # PLAN STABLE depuis la spec OpenAPI (pas Gemini qui hallucine)
+            if spec:
+                # Détection d'authentification AVANT de construire le plan
+                auth_routes = None
+                if spec:
+                    parser_for_auth = OpenAPIParser(base_url)
+                    auth_routes = parser_for_auth.detect_auth_routes(spec)
+                
+                # Construire le plan depuis les endpoints réels
+                test_plan = _build_sentinel_plan_from_spec(spec, base_url, auth_routes)
+            else:
+                # Fallback si spec non disponible
+                test_plan = {
+                    'scenario_title': 'Surveillance minimale',
+                    'steps': [
+                        {'step': 1, 'action': 'GET_REQUEST',
+                         'endpoint': '/', 'description': 'Root'}
+                    ]
+                }
+            
             steps = test_plan.get("steps", [])
 
             yield sse_event({
@@ -395,8 +473,7 @@ def run_sentinel():
                 "total": len(steps),
             })
 
-            # ─ 3. Détection d'authentification ──────────────────────────────
-            auth_routes = None
+            # ─ 3. Préparation pour authentification + Sentinel ─────────────────
             api_model = None
             sentinel_spec = None
             

@@ -53,6 +53,10 @@
   content: '!'; 
 }
 
+.badge.SKIP::before { 
+  content: '·'; 
+}
+
 .sev-badge {
   display: inline-flex; 
   align-items: center;
