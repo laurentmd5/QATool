@@ -498,7 +498,12 @@ def run_sentinel():
                     
                     sentinel_spec = spec
 
-            # ─ 4. Exécution Sentinel avec authentification ──────────────────
+            # ─ 4. Instanciation de l'agent Gemini ──────────────────────────
+            agent = None
+            if api_key:
+                agent = GeminiAgent(api_key)
+
+            # ─ 5. Exécution Sentinel avec authentification ──────────────────
             sentinel = SentinelRunner(base_url)
             
             try:
@@ -547,6 +552,26 @@ def run_sentinel():
                         }
                         notifier.notify_sentinel_critical(base_url, regressions, summary_dict)
                 except Exception:
+                    pass
+
+            # ─ 7. Générer les recommandations Gemini post-surveillance ──────
+            recommendations = {}
+            if agent and regressions:
+                try:
+                    api_info = spec.get("info", {}) if spec else {"title": "API", "version": "unknown"}
+                    recommendations = agent.generate_sentinel_recommendations(
+                        regressions=regressions,
+                        summary=summary,
+                        baseline_info=baseline_info,
+                        api_info=api_info
+                    )
+                    # Stream les recommandations
+                    yield sse_event({
+                        "type": "sentinel_recommendations",
+                        "data": recommendations
+                    })
+                except Exception as gen_err:
+                    # Log mais continue (recommandations ne sont pas blocking)
                     pass
 
             # Sauvegarder en historique

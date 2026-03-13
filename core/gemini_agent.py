@@ -678,3 +678,210 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
             'register_body': register_body,
             'login_body': login_body
         }
+
+    def generate_sentinel_recommendations(
+        self,
+        regressions: list,
+        summary: dict,
+        baseline_info: dict,
+        api_info: dict = None
+    ) -> dict:
+        """
+        Analyse les régressions détectées par Sentinel et génère des recommandations
+        intelligentes avec Gemini.
+        
+        Args:
+            regressions: Liste des regressions détectées (dicts ou Regression objects)
+            summary: Résumé de l'exécution (total_steps, passed, failed, health_status, etc.)
+            baseline_info: Infos de la baseline (created_at, steps_count, plan_title)
+            api_info: Informations sur l'API (title, version, description)
+            
+        Returns:
+            dict: Recommandations structurées
+            {
+                "summary": "Résumé des recommandations",
+                "overall_health": "HEALTHY|DEGRADED|CRITICAL",
+                "recommendations": [
+                    {
+                        "endpoint": "...",
+                        "regression_type": "STATUS_CHANGE|PERF_DEGRADATION|...",
+                        "severity": "CRITICAL|WARNING|INFO",
+                        "problem": "Description du problème",
+                        "action": "Action recommandée",
+                        "example": "Code ou exemple"
+                    },
+                    ...
+                ],
+                "monitoring_tip": "Conseil de surveillance"
+            }
+        """
+        # Convertir les objets Regression en dicts
+        regr_list = []
+        for r in regressions:
+            if hasattr(r, '__dict__'):
+                regr_list.append({
+                    "type": getattr(r, 'type', 'UNKNOWN'),
+                    "severity": getattr(r, 'severity', 'WARNING'),
+                    "endpoint": getattr(r, 'endpoint', 'unknown'),
+                    "message": getattr(r, 'message', ''),
+                    "baseline_value": getattr(r, 'baseline_value', None),
+                    "current_value": getattr(r, 'current_value', None),
+                })
+            else:
+                regr_list.append(r)
+        
+        # Fallback si Gemini non disponible
+        if not self.is_configured() or not regr_list:
+            return self._generate_default_recommendations(regr_list, summary, baseline_info)
+        
+        # Format pour Gemini
+        api_title = api_info.get('title', 'API') if api_info else 'API'
+        api_version = api_info.get('version', 'unknown') if api_info else 'unknown'
+        
+        prompt = f"""Tu es un expert en surveillance d'API et en QA. Analyse ces régressions détectées 
+et génère des recommandations intelligentes et actionnables.
+
+🔍 CONTEXTE API :
+- Titre : {api_title}
+- Version : {api_version}
+- Dernière baseline : {baseline_info.get('created_at', 'inconnue')}
+- Étapes testées : {baseline_info.get('steps_count', '?')}
+
+📊 RÉSUMÉ D'EXÉCUTION :
+- Total étapes : {summary.get('total_steps', 0)}
+- Réussies : {summary.get('passed', 0)}
+- Échouées : {summary.get('failed', 0)}
+- Status API : {summary.get('health_status', 'UNKNOWN')}
+
+⚠️ RÉGRESSIONS DÉTECTÉES ({len(regr_list)} total) :
+{json.dumps(regr_list, indent=2, ensure_ascii=False)}
+
+📋 GÉNÈRE UN JSON AVEC :
+1. "summary" : Résumé concis de l'état (1-2 phrases)
+2. "overall_health" : "HEALTHY", "DEGRADED" ou "CRITICAL"
+3. "recommendations" : Array de recommandations par régression
+   - "endpoint" : L'endpoint affecté
+   - "regression_type" : Type de régression
+   - "severity" : CRITICAL, WARNING, INFO
+   - "problem" : Description claire du problème
+   - "action" : Action à prendre (impérative: "Vérifiez...", "Redéployez...")
+   - "example" : Exemple de code/commande (curl, code, etc.)
+4. "monitoring_tip" : Conseil pour améliorer la surveillance future
+
+Format STRICT (JSON valide uniquement, pas de markdown) :
+{{
+  "summary": "...",
+  "overall_health": "CRITICAL",
+  "recommendations": [
+    {{
+      "endpoint": "/api/users/123",
+      "regression_type": "STATUS_CHANGE",
+      "severity": "CRITICAL",
+      "problem": "...",
+      "action": "...",
+      "example": "..."
+    }}
+  ],
+  "monitoring_tip": "..."
+}}"""
+
+        try:
+            client = self._get_client()
+            response = client.models.generate_content(
+                model=self.model_name,
+                contents=prompt
+            )
+            raw_text = response.text.strip()
+            
+            # Nettoyer si markdown
+            if raw_text.startswith("```"):
+                lines = raw_text.split("\n")
+                raw_text = "\n".join(lines[1:-1])
+            
+            recommendations = json.loads(raw_text)
+            return recommendations
+            
+        except Exception as e:
+            # Fallback sur recommandations déterministes
+            return self._generate_default_recommendations(regr_list, summary, baseline_info)
+
+    def _generate_default_recommendations(self, regressions: list, summary: dict, baseline_info: dict) -> dict:
+        """
+        Générations de recommandations sans Gemini (fallback déterministe).
+        Analyse les types de régressions et fournit des actions spécifiques.
+        """
+        recommendations = []
+        overall_severity = "HEALTHY"
+        
+        for reg in regressions:
+            reg_type = reg.get("type", reg.get("regression_type", "UNKNOWN"))
+            severity = reg.get("severity", "WARNING")
+            endpoint = reg.get("endpoint", "unknown")
+            message = reg.get("message", "")
+            
+            if severity == "CRITICAL":
+                overall_severity = "CRITICAL"
+            elif severity == "WARNING" and overall_severity != "CRITICAL":
+                overall_severity = "DEGRADED"
+            
+            # Générer recommendation par type
+            if reg_type == "STATUS_CHANGE":
+                baseline_val = reg.get("baseline_value")
+                current_val = reg.get("current_value")
+                recommendations.append({
+                    "endpoint": endpoint,
+                    "regression_type": "STATUS_CHANGE",
+                    "severity": severity,
+                    "problem": f"Code HTTP changé de {baseline_val} à {current_val}",
+                    "action": "Vérifiez le déploiement récent et les logs du serveur. Testez l'endpoint manuellement.",
+                    "example": f"curl -v {endpoint}"
+                })
+            
+            elif reg_type == "PERF_DEGRADATION":
+                baseline_val = reg.get("baseline_value")
+                current_val = reg.get("current_value")
+                recommendations.append({
+                    "endpoint": endpoint,
+                    "regression_type": "PERF_DEGRADATION",
+                    "severity": severity,
+                    "problem": f"Performance dégradée : {baseline_val}ms → {current_val}ms",
+                    "action": "Analysez les requêtes lentes. Vérifiez la base de données et les indexes.",
+                    "example": "Activez le slow query log pour identifier les requêtes problématiques"
+                })
+            
+            elif reg_type == "JSON_KEY_MISSING":
+                recommendations.append({
+                    "endpoint": endpoint,
+                    "regression_type": "JSON_KEY_MISSING",
+                    "severity": "CRITICAL",
+                    "problem": "Champ JSON manquant → breaking change possible",
+                    "action": "Redéployez immédiatement. Vérifiez la cohérence entre version et spec.",
+                    "example": f"Comparez la spec OpenAPI actuelle avec le schéma du code"
+                })
+            
+            elif reg_type == "SIZE_ANOMALY":
+                recommendations.append({
+                    "endpoint": endpoint,
+                    "regression_type": "SIZE_ANOMALY",
+                    "severity": severity,
+                    "problem": "Taille de réponse anormale",
+                    "action": "Vérifiez s'il y a une surcharge de données ou une fuite mémoire.",
+                    "example": f"Comparez les réponses : curl {endpoint} | jq '.| length'"
+                })
+            
+            else:
+                recommendations.append({
+                    "endpoint": endpoint,
+                    "regression_type": reg_type,
+                    "severity": severity,
+                    "problem": message or f"Régression détectée : {reg_type}",
+                    "action": "Analysez les changements récents et comparez avec la baseline.",
+                    "example": "Consultez les logs et le déploiement récent"
+                })
+        
+        return {
+            "summary": f"Surveillance de {summary.get('total_steps', 0)} étapes — {len(regressions)} régression(s) détectée(s).",
+            "overall_health": overall_severity,
+            "recommendations": recommendations,
+            "monitoring_tip": "Mettez à jour la baseline après chaque déploiement valide pour éviter les faux positifs."
+        }

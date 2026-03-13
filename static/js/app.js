@@ -596,6 +596,91 @@ function updateBaselineInfo(info) {
 window.reloadBaselineCard = reloadBaselineCard;
 window.updateBaselineInfo = updateBaselineInfo;
 
+function renderSentinelRecommendations(recs) {
+  // Affiche le panel des recommandations post-surveillance.
+  // Format attendu:
+  // {
+  //   "summary": "...",
+  //   "overall_health": "HEALTHY|DEGRADED|CRITICAL",
+  //   "recommendations": [{...}],
+  //   "monitoring_tip": "..."
+  // }
+  const panel = document.getElementById('sentinelRecsPanel');
+  if (!panel) return;
+  
+  // Définir la couleur globale selon overall_health
+  const healthClass = {
+    'HEALTHY': 'health-ok',
+    'DEGRADED': 'health-warn',
+    'CRITICAL': 'health-fail'
+  }[recs.overall_health || 'DEGRADED'] || 'health-warn';
+  
+  let html = `
+    <div class="recs-header ${healthClass}">
+      <div class="recs-title">📊 Analyse Post-Surveillance</div>
+      <div class="recs-summary">${recs.summary || ''}</div>
+    </div>
+    <div class="recs-content">`;
+  
+  // Afficher les recommandations par severity
+  const recommendations = recs.recommendations || [];
+  
+  if (recommendations.length === 0) {
+    html += `<div class="rec-item rec-success">✅ Aucune action requise — API stable</div>`;
+  } else {
+    for (const rec of recommendations) {
+      const severityClass = {
+        'CRITICAL': 'rec-critical',
+        'WARNING': 'rec-warning',
+        'INFO': 'rec-info'
+      }[rec.severity || 'INFO'] || 'rec-info';
+      
+      const icon = {
+        'CRITICAL': '🔴',
+        'WARNING': '⚠️',
+        'INFO': 'ℹ️'
+      }[rec.severity || 'INFO'] || 'ℹ️';
+      
+      html += `
+        <div class="rec-item ${severityClass}">
+          <div class="rec-header">
+            <span class="rec-icon">${icon}</span>
+            <span class="rec-endpoint">${rec.endpoint || 'unknown'}</span>
+            <span class="rec-type">${rec.regression_type || ''}</span>
+          </div>
+          <div class="rec-problem"><strong>Problème:</strong> ${rec.problem || ''}</div>
+          <div class="rec-action"><strong>Action:</strong> ${rec.action || ''}</div>`;
+      
+      if (rec.example) {
+        html += `<div class="rec-example"><strong>Exemple:</strong> <code>${escapeHtml(rec.example)}</code></div>`;
+      }
+      
+      html += `</div>`;
+    }
+  }
+  
+  // Conseil de surveillance
+  if (recs.monitoring_tip) {
+    html += `<div class="rec-tip"><strong>💡 Conseil:</strong> ${recs.monitoring_tip}</div>`;
+  }
+  
+  html += '</div>';
+  
+  panel.innerHTML = html;
+  panel.style.display = 'block';
+  
+  // Smooth scroll vers le panel
+  panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = text;
+  return div.innerHTML;
+}
+
+window.renderSentinelRecommendations = renderSentinelRecommendations;
+
 document.addEventListener('DOMContentLoaded', initializeApp);
 
 

@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/css/main.css">
+<link rel="stylesheet" href="/static/css/sentinel-recommendations.css">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -377,6 +378,11 @@
             <div class="empty-text">Aucune régression détectée</div>
           </div>
         </div>
+      </div>
+
+      <!-- SENTINEL RECOMMENDATIONS -->
+      <div class="tab-panel" id="sentinelRecsPanel" style="display:none">
+        <!-- Rempli dynamiquement par renderSentinelRecommendations() -->
       </div>
 
       <!-- VULNS -->

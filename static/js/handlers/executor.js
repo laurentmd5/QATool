@@ -631,6 +631,11 @@ export async function runSentinel() {
       const icon  = getSentinelStepIcon(data.result.status);
       const level = getSentinelStepLevel(data.result.status);
       log(`${icon} [${stepIdx}/${totalSteps}] ${data.result.description} — ${data.result.message}`, level);
+    } else if (data.type === 'sentinel_recommendations') {
+      const recs = data.data;
+      if (window.renderSentinelRecommendations) {
+        window.renderSentinelRecommendations(recs);
+      }
     } else if (data.type === 'done') {
       renderSentinelStats(data.summary);
       showDownloadBar('sentinel');
