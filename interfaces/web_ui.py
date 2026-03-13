@@ -621,8 +621,12 @@ def run_sentinel():
 
 # ─── BASELINE API ─────────────────────────────────────────────────────────────
 @app.route("/baseline/info")
+@app.route("/sentinel/baseline/info")
 def baseline_info():
-    base_url = request.args.get("url", "").strip()
+    base_url = request.args.get("url", "").strip().rstrip('/')
+    if not base_url:
+        return jsonify({"exists": False}), 400
+
     sentinel = SentinelRunner(base_url)
     info = sentinel.get_baseline_info()
     if info:
@@ -632,11 +636,24 @@ def baseline_info():
 
 
 @app.route("/baseline/delete", methods=["POST"])
+@app.route("/sentinel/baseline/delete", methods=["POST"])
 def baseline_delete():
-    base_url = request.args.get("url", "").strip()
+    data = request.get_json(silent=True) or {}
+    base_url = (data.get("url") or request.args.get("url", "")).strip().rstrip('/')
+
+    if not base_url:
+        return jsonify({"success": False, "message": "URL requise"}), 400
+
     sentinel = SentinelRunner(base_url)
+    existed = sentinel.has_baseline()
     sentinel.delete_baseline()
-    return jsonify({"ok": True})
+
+    return jsonify({
+        "success": True,
+        "ok": True,
+        "existed": existed,
+        "message": "Baseline supprimée" if existed else "Aucune baseline à supprimer"
+    })
 
 
 # ─── HISTORY API ──────────────────────────────────────────────────────────────

@@ -49,11 +49,27 @@ window.showDownloadBar = showDownloadBar;
 window.getAuthParam = getAuthParam;
 
 window.resetBaseline = async () => {
-  const url = query('#baseUrl').value.trim();
+  const url = query('#baseUrl')?.value?.trim().replace(/\/$/, '') || '';
   if (!url) return;
   if (!confirm('Supprimer la baseline ? La prochaine exécution créera une nouvelle référence.')) return;
-  await fetch(`/baseline/delete?url=${encodeURIComponent(url)}`, {method:'POST'});
-  log('Baseline supprimée', 'warn');
+
+  try {
+    const res = await fetch('/baseline/delete', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url}),
+    });
+
+    const data = await res.json();
+    if (data.success || data.ok) {
+      log('🗑 Baseline supprimée', 'info');
+      updateBaselineInfo(null);
+    } else {
+      log(`Échec suppression baseline: ${data.message || 'inconnu'}`, 'warn');
+    }
+  } catch (e) {
+    log(`Erreur reset baseline: ${e.message}`, 'error');
+  }
 };
 
 // ─── OPENAPI FILE UPLOAD ──────────────────────────────────────────────────────

@@ -659,7 +659,7 @@ export async function runSentinel() {
       
       // ÉTAPE 4: Recharger la carte baseline après le run
       if (window.reloadBaselineCard) {
-        window.reloadBaselineCard();
+        setTimeout(() => window.reloadBaselineCard(), 500);
       }
       
       disableButtons(false);
