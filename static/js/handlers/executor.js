@@ -222,6 +222,8 @@ export async function runStandard() {
       const icon = data.result.status === 'PASS' ? '✓' : data.result.status === 'FAIL' ? '✗' : '!';
       log(`[${stepIdx}/${totalSteps}] ${icon} ${data.result.description} — ${data.result.message}`,
           data.result.status === 'PASS' ? 'success' : data.result.status === 'FAIL' ? 'error' : 'warn');
+    } else if (data.type === 'context_captured') {
+      log(`📎 ${data.message}`, 'info');
     } else if (data.type === 'done') {
       renderStandardStats(allResults);
       showDownloadBar('standard');
@@ -470,6 +472,8 @@ export async function runSecurity() {
       if (data.channels && data.channels.length > 0) {
         log(`📤 Alertes envoyées à: ${data.channels.join(', ')}`, 'success');
       }
+    } else if (data.type === 'context_captured') {
+      log(`📎 ${data.message}`, 'info');
     } else if (data.type === 'done') {
       renderSecurityStats(data.score);
       showDownloadBar('security');
@@ -636,6 +640,8 @@ export async function runSentinel() {
       if (window.renderSentinelRecommendations) {
         window.renderSentinelRecommendations(recs);
       }
+    } else if (data.type === 'context_captured') {
+      log(`📎 ${data.message}`, 'info');
     } else if (data.type === 'done') {
       renderSentinelStats(data.summary);
       showDownloadBar('sentinel');

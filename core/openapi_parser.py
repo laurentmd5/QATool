@@ -509,16 +509,12 @@ class OpenAPIParser:
             
             # ─ 1. REQUEST STEP ──────────────────────────────────────────────
             
-            # Injecter les valeurs de path params
-            concrete_path = path
-            if ep["required_params"]:
-                for param_name in ep["required_params"]:
-                    param_obj = next((p for p in ep["parameters"] 
-                                     if p.get("name") == param_name), None)
-                    if param_obj and param_obj.get("in") == "path":
-                        # Utiliser 1 pour les entiers, "test-value" pour les strings
-                        value = 1 if param_obj.get("schema", {}).get("type") == "integer" else "1"
-                        concrete_path = concrete_path.replace(f"{{{param_name}}}", str(value))
+            # Définir l'endpoint avec les path params inchangés
+            # pour permettre le context carry dynamique via TestExecutor
+            endpoint = path
+
+            # NOTE: Les path params restent sous forme '{id}' et sont résolus
+            # au runtime par ContextStore dans TestExecutor._handle_request.
             
             # Générer le body de requête si POST/PUT/PATCH
             request_body_data = None
@@ -548,7 +544,7 @@ class OpenAPIParser:
             step_request = {
                 "step": step_num,
                 "action": f"{method}_REQUEST",
-                "endpoint": concrete_path,
+                "endpoint": endpoint,
                 "description": f"{method} {path} — {summary}",
                 "expected_status": expected_status,
                 "requires_auth": bool(ep["security"]),

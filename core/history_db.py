@@ -184,6 +184,17 @@ class HistoryDB:
         Returns:
             int : id du run inséré
         """
+        mode_map = {
+            'tests': 'standard',
+            'test': 'standard',
+            'standard': 'standard',
+            'security': 'security',
+            'sec': 'security',
+            'sentinel': 'sentinel',
+            'openapi': 'standard',
+        }
+        mode_normalized = mode_map.get((mode or '').strip().lower(), 'standard')
+
         with self._lock:
             cursor = self.connection.cursor()
             
@@ -192,7 +203,7 @@ class HistoryDB:
             cursor.execute('''
                 INSERT INTO runs (run_at, mode, base_url, scenario, duration_s)
                 VALUES (?, ?, ?, ?, ?)
-            ''', (run_at, mode, base_url, scenario, duration_s))
+            ''', (run_at, mode_normalized, base_url, scenario, duration_s))
             
             run_id = cursor.lastrowid
             
@@ -278,10 +289,21 @@ class HistoryDB:
             success_rate, score (security), grade, vulnerabilities, health_status,
             regressions, etc. Trié du plus récent au plus ancien.
         """
+        mode_map = {
+            'tests': 'standard',
+            'test': 'standard',
+            'standard': 'standard',
+            'security': 'security',
+            'sentinel': 'sentinel',
+            'openapi': 'standard',
+            'all': 'all'
+        }
+        mode_normalized = mode_map.get((mode or '').strip().lower(), 'standard')
+
         with self._lock:
             cursor = self.connection.cursor()
             
-            if mode == "all":
+            if mode_normalized == "all":
                 query = '''
                     SELECT r.id, r.run_at, r.mode, r.duration_s,
                            m.total, m.passed, m.failed, m.errors, m.success_rate,
@@ -362,6 +384,16 @@ class HistoryDB:
         Returns:
             [{"run_at": "2026-01-01T14:30:00", "value": 85}, ...]
         """
+        mode_map = {
+            'tests': 'standard',
+            'test': 'standard',
+            'standard': 'standard',
+            'security': 'security',
+            'sentinel': 'sentinel',
+            'openapi': 'standard',
+        }
+        mode_normalized = mode_map.get((mode or '').strip().lower(), 'standard')
+
         with self._lock:
             cursor = self.connection.cursor()
             

@@ -16,11 +16,42 @@ BASELINE_DIR = "qa_baselines"
 
 # Seuils de détection de régression
 THRESHOLDS = {
-    "perf_degradation_pct": 30,     # Alerte si >30% plus lent
-    "response_size_change_pct": 50,  # Alerte si taille change >50%
-    "new_json_keys_pct": 20,         # Alerte si >20% de nouvelles clés JSON
-    "missing_json_keys": 1,          # Alerte dès 1 clé JSON disparue
+    # Performance — dégradation
+    "perf_degradation_pct": 100,     # alerte si temps doublé (+100%)
+    "perf_min_ms": 50,               # ignorer si baseline < 50ms
+                                      # (bruit réseau sur serveur local)
+    # Performance — amélioration
+    "perf_improvement_pct": 40,      # info si amélioration > 40%
+    "perf_improvement_min_ms": 50,   # ignorer si baseline < 50ms
+
+    # Structure de réponse
+    "response_size_change_pct": 50,  # alerte si taille change > 50%
+    "new_json_keys_pct": 20,         # info si > 20% nouvelles clés
+    "missing_json_keys": 1,          # alerte dès 1 clé disparue
 }
+
+# ─── Guide des seuils ──────────────────────────────────────────────────────
+#
+# perf_min_ms (défaut: 50ms)
+#   Les endpoints qui répondent en < 50ms sur un serveur local
+#   sont soumis à des variations de ±10ms dues au bruit réseau
+#   et au scheduling OS. Ces variations ne reflètent pas une
+#   vraie régression de performance.
+#   → Augmenter à 100ms pour des APIs cloud/prod avec latence réseau.
+#
+# perf_degradation_pct (défaut: 100%)
+#   Alerte uniquement si le temps de réponse a doublé.
+#   Exemples de vraies régressions :
+#     50ms → 120ms  (+140%) ✓ alerte
+#     200ms → 450ms (+125%) ✓ alerte
+#     6ms → 8ms      (+33%) ✗ bruit réseau, pas d'alerte
+#
+# perf_improvement_pct (défaut: 40%)
+#   Une amélioration > 40% sur un endpoint qui prenait > 50ms
+#   peut indiquer que l'endpoint retourne des données incomplètes
+#   (ex: pagination cassée, cache mal invalidé, erreur silencieuse).
+#   → Mérite une investigation même si ce n'est pas une dégradation.
+# ───────────────────────────────────────────────────────────────────────────
 
 
 class BaselineSnapshot:
@@ -443,22 +474,35 @@ class SentinelRunner:
                 ))
 
             # 2. Performance
-            if base["duration_ms"] > 0:
-                change_pct = ((curr["duration_ms"] - base["duration_ms"]) / base["duration_ms"]) * 100
-                if change_pct > THRESHOLDS["perf_degradation_pct"]:
-                    regressions.append(Regression(
-                        "PERF_DEGRADATION", ep, "WARNING",
-                        f"{base['duration_ms']}ms",
-                        f"{curr['duration_ms']}ms",
-                        f"Dégradation de {change_pct:.0f}% (seuil: {THRESHOLDS['perf_degradation_pct']}%)"
-                    ))
-                elif change_pct < -40:
-                    regressions.append(Regression(
-                        "PERF_IMPROVEMENT", ep, "INFO",
-                        f"{base['duration_ms']}ms",
-                        f"{curr['duration_ms']}ms",
-                        f"Amélioration de {abs(change_pct):.0f}%"
-                    ))
+            base_ms = base.get("duration_ms", 0)
+            curr_ms = curr.get("duration_ms", 0)
+
+            if base_ms > 0:
+                # Guard : ignorer les endpoints très rapides (bruit réseau)
+                # Une variation de 6ms→8ms n'est pas une régression réelle
+                if base_ms < THRESHOLDS["perf_min_ms"]:
+                    pass  # skip — trop court pour être significatif
+                else:
+                    change_pct = ((curr_ms - base_ms) / base_ms) * 100
+
+                    # Dégradation significative (ex: 200ms → 400ms)
+                    if change_pct > THRESHOLDS["perf_degradation_pct"]:
+                        regressions.append(Regression(
+                            "PERF_DEGRADATION", ep, "WARNING",
+                            f"{base_ms}ms",
+                            f"{curr_ms}ms",
+                            f"Dégradation de {change_pct:.0f}% (seuil: {THRESHOLDS['perf_degradation_pct']}%)"
+                        ))
+
+                    # Amélioration notable (peut indiquer des données manquantes)
+                    elif (change_pct < -THRESHOLDS["perf_improvement_pct"] and
+                          base_ms >= THRESHOLDS["perf_improvement_min_ms"]):
+                        regressions.append(Regression(
+                            "PERF_IMPROVEMENT", ep, "INFO",
+                            f"{base_ms}ms",
+                            f"{curr_ms}ms",
+                            f"Amélioration de {abs(change_pct):.0f}% — vérifier l'intégrité des données retournées"
+                        ))
 
             # 3. Taille de réponse
             if base["body_size"] > 0:

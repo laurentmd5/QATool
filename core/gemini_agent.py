@@ -221,64 +221,33 @@ Génère un rapport de 3-4 phrases maximum avec :
 Voici un plan de test généré depuis une spec OpenAPI pour {base_url}:
 {json.dumps(plan, indent=2, ensure_ascii=False)[:2000]}
 
-🚨 RÈGLE CRITIQUE — Chaque étape doit être AUTONOME ET COMPLÈTE :
+🚨 RÈGLE CRITIQUE — Enrichis UNIQUEMENT les champs suivants :
+- "data" -> corps de requête POST/PUT/PATCH
+- "description" -> texte descriptif
+- "headers" optionnels (si fournis)
 
+🔒 NE MODIFIE JAMAIS :
+- "endpoint" (garder le chemin exact fourni)
+- "action" (GET_REQUEST, POST_REQUEST, etc.)
+- "step" (numérotation conservée)
+- "expected_status" (code HTTP attendu)
+- "expected_type" / "expected_keys"
+
+🚨 RÈGLE SECONDARY — Chaque étape doit être AUTONOME ET COMPLÈTE :
 ❌ NE JAMAIS générer deux étapes séparées :
-  - Step N: REQUEST (GET, POST, etc.)
-  - Step N+1: CHECK_STATUS (vérifier le code HTTP)
+  - Step N: REQUEST
+  - Step N+1: CHECK_STATUS
+✅ TOUJOURS générer des étapes autonomes avec vérifications incluses.
 
-✅ TOUJOURS générer des étapes autonomes avec vérifications INTÉGRÉES :
-  {{
-    "step": N,
-    "action": "GET_REQUEST",
-    "endpoint": "/api/v1/users",
-    "expected_status": 200,
-    "expected_type": "array",
-    "description": "List all users — GET /api/v1/users → expect 200 + array"
-  }}
+Règles supplémentaires :
+- Les endpoints restent ceux de l'original
+- Si un endpoint est renommé ou inventé, restaure-le (en extrant du plan original)
+- Ne pas ajouter d'actions inconnues
 
-📋 Pour chaque endpoint, enrichis avec 1-2 étapes supplémentaires :
+RÉSULTAT ATTENDU : JSON du plan enrichi (steps list), sans markdown.
+"""
 
-1. CAS D'ERREUR avec données invalides (attendu: 400) :
-   {{
-    "step": X,
-    "action": "POST_REQUEST",
-    "endpoint": "/api/v1/users",
-    "body": {{"email": "invalid-email", "password": "short"}},
-    "expected_status": 400,
-    "description": "Create user with invalid data — expect 400 (validation error)"
-   }}
-
-2. TEST D'AUTHENTIFICATION (si endpoint protégé, attendu: 401) :
-   {{
-    "step": Y,
-    "action": "GET_REQUEST",
-    "endpoint": "/api/v1/profile",
-    "skip_auth": true,
-    "expected_status": 401,
-    "description": "Access protected endpoint without auth — expect 401"
-   }}
-
-3. MODIFICATIONS avec PATCH (si applicable) :
-   {{
-    "step": Z,
-    "action": "PATCH_REQUEST",
-    "endpoint": "/api/v1/users/1",
-    "body": {{"status": "inactive"}},
-    "expected_status": 200,
-    "description": "Update user status via PATCH — expect 200"
-   }}
-
-Règles STRICTES :
-- Utilise UNIQUEMENT les actions: GET_REQUEST, POST_REQUEST, PUT_REQUEST, DELETE_REQUEST, PATCH_REQUEST
-- CHAQUE requête doit avoir expected_status (int: 200, 201, 400, 401, 404, 500, etc.)
-- Si réponse tableau: ajoute "expected_type": "array"
-- Si réponse JSON object: ajoute "expected_type": "object"
-- NE CRÉE JAMAIS de steps CHECK_STATUS, CHECK_JSON, CHECK_JSON_ARRAY orphelines
-- Incrémente les numéros 'step' correctement (partir du dernier step du plan)
-- CONSERVE EXACTEMENT le même format JSON
-- NE MODIFIE PAS source, spec_info, scenario_title
-- Retourne du JSON valide uniquement, sans markdown"""
+        original_plan = json.loads(json.dumps(plan))  # deepcopy via json
 
         try:
             client = self._get_client()
@@ -301,10 +270,54 @@ Règles STRICTES :
             enriched_plan["source"] = plan.get("source", "openapi")
             enriched_plan["spec_info"] = plan.get("spec_info", {})
             
+            enriched_plan = self._validate_enriched_plan(original_plan, enriched_plan)
             return enriched_plan
-            
         except (json.JSONDecodeError, Exception) as e:
             return plan
+
+    def _validate_enriched_plan(self, original_plan: dict, enriched_plan: dict) -> dict:
+        """Restaure les champs clés impossibles à modifier par Gemini."""
+        enriched_by_step = {
+            s.get('step'): s
+            for s in enriched_plan.get('steps', [])
+            if s.get('step') is not None
+        }
+        enriched_by_endpoint = {
+            s.get('endpoint', '').lower(): s
+            for s in enriched_plan.get('steps', [])
+            if s.get('endpoint')
+        }
+
+        validated_steps = []
+
+        for original_step in original_plan.get('steps', []):
+            step_id = original_step.get('step')
+            endpoint = (original_step.get('endpoint') or '').lower()
+
+            enriched = (
+                enriched_by_step.get(step_id) or
+                enriched_by_endpoint.get(endpoint) or
+                {}
+            )
+
+            merged = dict(original_step)
+            if enriched:
+                if enriched.get('data') is not None:
+                    merged['data'] = enriched.get('data')
+                if enriched.get('description'):
+                    merged['description'] = enriched.get('description')
+                if enriched.get('headers') is not None:
+                    merged['headers'] = enriched.get('headers')
+
+            validated_steps.append(merged)
+
+        result = dict(original_plan)
+        result['steps'] = validated_steps
+        result['source'] = original_plan.get('source', enriched_plan.get('source', 'openapi'))
+        result['spec_info'] = original_plan.get('spec_info', enriched_plan.get('spec_info', {}))
+        result['scenario_title'] = original_plan.get('scenario_title', enriched_plan.get('scenario_title', 'OpenAPI Tests'))
+
+        return result
 
     def generate_test_credentials(
         self,

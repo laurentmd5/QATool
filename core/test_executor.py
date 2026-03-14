@@ -31,6 +31,110 @@ class TestResult:
         self.load_metrics = None  # Optional[dict] for LOAD_TEST results
 
     def to_dict(self) -> dict:
+        return {
+            "step": self.step,
+            "action": self.action,
+            "description": self.description,
+            "status": self.status,
+            "message": self.message,
+            "duration_ms": self.duration_ms,
+            "response_status": self.response_status,
+            "response_body": self.response_body,
+            "load_metrics": self.load_metrics,
+        }
+
+
+class ContextStore:
+    """Registre des IDs capturés pendant un run OpenAPI."""
+
+    def __init__(self):
+        self._store: dict = {}
+
+    def capture_from_response(self, response_json, endpoint: str, method: str) -> None:
+        if not isinstance(response_json, dict):
+            return
+
+        param_name = self._endpoint_to_param_name(endpoint)
+        id_keys = ['id', 'uuid', 'slug', f'{param_name}', 'pk']
+
+        for key in id_keys:
+            if key in response_json and response_json.get(key) is not None:
+                value = response_json.get(key)
+                if param_name:
+                    self._store[param_name] = value
+                self._store[key] = value
+                break
+
+        data = response_json.get('data') or response_json.get('result')
+        if isinstance(data, dict):
+            for key in id_keys:
+                if key in data and data.get(key) is not None:
+                    value = data.get(key)
+                    if param_name:
+                        self._store[param_name] = value
+                    self._store[key] = value
+                    break
+
+    def _endpoint_to_param_name(self, endpoint: str) -> str:
+        path = endpoint.rstrip('/').lower()
+
+        ENDPOINT_MAP = {
+            'orders': 'order_id',
+            'conversations': 'conversation_id',
+            'conv': 'conversation_id',
+            'messages': 'message_id',
+            'market': 'listing_id',
+            'listings': 'listing_id',
+            'notifications': 'notification_id',
+            'ratings': 'rating_id',
+            'users': 'user_id',
+            'wallet': 'wallet_id',
+            'transactions': 'transaction_id',
+            'escrow': 'escrow_id',
+        }
+
+        segments = [s for s in path.split('/') if s and not s.startswith('{')]
+        if segments:
+            last_segment = segments[-1]
+            for key, param in ENDPOINT_MAP.items():
+                if key in last_segment:
+                    return param
+            return f"{last_segment.rstrip('s')}_id"
+
+        return 'id'
+
+    def resolve(self, endpoint: str) -> str:
+        import re
+
+        def replace_param(match):
+            param = match.group(1)
+            candidates = [
+                param,
+                param.replace('_id', ''),
+                param + '_id',
+                'conversation_id' if 'conv' in param else None,
+                'listing_id' if 'listing' in param else None,
+            ]
+            for candidate in candidates:
+                if candidate and candidate in self._store:
+                    return str(self._store[candidate])
+            return '1'
+
+        return re.sub(r'\{(\w+)\}', replace_param, endpoint)
+
+    def get(self, key: str, default=None):
+        return self._store.get(key, default)
+
+    def set(self, key: str, value):
+        self._store[key] = value
+
+    def all(self) -> dict:
+        return dict(self._store)
+
+    def __repr__(self):
+        return f"ContextStore({self._store})"
+
+    def to_dict(self) -> dict:
         result = {
             "step": self.step,
             "action": self.action,
@@ -64,6 +168,7 @@ class TestExecutor:
         })
         self._last_response: Optional[requests.Response] = None
         self._last_json: Optional[dict] = None
+        self.context = ContextStore()
         
         # Auth support
         self._auth_manager: Optional[AuthManager] = None
@@ -196,6 +301,13 @@ class TestExecutor:
 
         handler(step_def, result)
 
+    def _to_dict_safe(self, result) -> dict:
+        if hasattr(result, 'to_dict') and callable(result.to_dict):
+            return result.to_dict()
+        if isinstance(result, dict):
+            return result
+        return {}
+
     def authenticate(self) -> dict:
         """
         Authenticate using configured auth manager.
@@ -216,12 +328,20 @@ class TestExecutor:
     def _handle_request(self, step: dict, result: TestResult, method: str):
         """Exécute une requête HTTP et valide expected_status + expected_type intégrés."""
         endpoint = step.get("endpoint", "/")
+        resolved_endpoint = self.context.resolve(endpoint)
         data = step.get("body") or step.get("data")  # Support both 'body' et 'data'
-        
-        resp = self._make_request(method, endpoint, data=data)
+
+        resp = self._make_request(method, resolved_endpoint, data=data)
         self._last_response = resp
         self._try_parse_json(resp)
-        
+
+        # Capture du contexte pour les requêtes mutantes
+        if method in ("POST", "PUT", "PATCH") and resp.status_code in (200, 201):
+            try:
+                self.context.capture_from_response(self._last_json, endpoint, method)
+            except Exception:
+                pass
+
         actual_status = resp.status_code
         expected_status = step.get("expected_status", 200)
         expected_type = step.get("expected_type")  # "array", "object", ou None
@@ -697,8 +817,9 @@ class TestExecutor:
                 'description': f"Register new user at {register_route['path']}"
             }
             reg_result = self._execute_step(register_step)
-            result['register_result'] = reg_result.to_dict()
-            result['register_status'] = reg_result.response_status
+            reg_result_dict = self._to_dict_safe(reg_result)
+            result['register_result'] = reg_result_dict
+            result['register_status'] = reg_result_dict.get('response_status') or reg_result_dict.get('status_code')
         
         # Login
         login_step = {
@@ -708,9 +829,10 @@ class TestExecutor:
             'description': f"Login at {login_route['path']}"
         }
         login_result = self._execute_step(login_step)
-        result['login_result'] = login_result.to_dict()
-        
-        status_code = login_result.response_status or 0
+        login_result_dict = self._to_dict_safe(login_result)
+        result['login_result'] = login_result_dict
+
+        status_code = login_result_dict.get('response_status') or login_result_dict.get('status_code', 0)
         response_body = self._last_response.text if self._last_response else ''
         
         if status_code not in (200, 201):
@@ -800,9 +922,10 @@ class TestExecutor:
             'description': f"Login at {login_route['path']}"
         }
         login_result = self._execute_step(login_step)
-        result['login_result'] = login_result.to_dict()
+        login_result_dict = self._to_dict_safe(login_result)
+        result['login_result'] = login_result_dict
         
-        status_code = login_result.response_status or 0
+        status_code = login_result_dict.get('response_status') or login_result_dict.get('status_code', 0)
         response_body = self._last_response.text if self._last_response else ''
         
         if status_code not in (200, 201):

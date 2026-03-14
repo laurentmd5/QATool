@@ -33,8 +33,14 @@ STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file
 app = Flask(__name__, static_folder=STATIC_DIR)
 app.config["SECRET_KEY"] = os.urandom(16)
 
-# Global HistoryDB instance (initialized in launch_web)
+# Global HistoryDB instance (initialisation au chargement du module pour flask run)
 history_db = None
+if HistoryDB:
+    try:
+        history_db = HistoryDB()
+    except Exception as e:
+        print(f"[HistoryDB] Impossible d'initialiser : {e}")
+        history_db = None
 
 
 def sse_event(data: dict) -> str:
@@ -131,7 +137,7 @@ def run_standard():
                         "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
                         "success_rate": (passed / total * 100) if total > 0 else 0,
                     }
-                    history_db.save_run("TESTS", base_url, scenario[:100], duration_s, summary)
+                    history_db.save_run("standard", base_url, scenario[:100], duration_s, summary)
                 except Exception:
                     pass  # Ignore history failures
 
@@ -223,7 +229,7 @@ def run_security():
                         "critical_count": len([v for v in vulns if v.get("severity") == "CRITICAL"]),
                         "high_count": len([v for v in vulns if v.get("severity") == "HIGH"]),
                     }
-                    history_db.save_run("SECURITY", base_url, app_desc[:100], 0, summary, security_score)
+                    history_db.save_run("security", base_url, app_desc[:100], 0, summary, security_score)
                 except Exception:
                     pass  # Ignore history failures
 
@@ -339,7 +345,7 @@ def run_security_v2():
                         "critical_count": adapted_score.get("by_severity", {}).get("CRITICAL", 0),
                         "high_count": adapted_score.get("by_severity", {}).get("HIGH", 0),
                     }
-                    history_db.save_run("SECURITY", base_url, "OWASP V2 Real Tests", 0, summary, security_score)
+                    history_db.save_run("security", base_url, "OWASP V2 Real Tests", 0, summary, security_score)
                 except Exception:
                     pass  # Ignore history failures
 
@@ -585,7 +591,7 @@ def run_sentinel():
                         "success_rate": (summary.get("passed", 0) / summary.get("total_steps", 1) * 100) if summary.get("total_steps", 0) > 0 else 0,
                     }
                     history_db.save_run(
-                        "SENTINEL", 
+                        "sentinel", 
                         base_url, 
                         f"Sentinel: {test_plan.get('scenario_title', 'Test')}", 
                         0,
@@ -671,7 +677,11 @@ def get_history():
         return jsonify({"error": "url parameter required"}), 400
     
     history = history_db.get_history(base_url, mode, limit)
-    return jsonify({"data": history})
+    return jsonify({
+        "data": history,
+        "count": len(history),
+        "mode": mode
+    })
 
 
 @app.route("/history/trend")
@@ -689,7 +699,11 @@ def get_history_trend():
         return jsonify({"error": "url parameter required"}), 400
     
     trend = history_db.get_trend(base_url, mode, metric, days)
-    return jsonify({"data": trend})
+    return jsonify({
+        "data": trend,
+        "count": len(trend),
+        "metric": metric
+    })
 
 
 @app.route("/history/stats")
@@ -818,7 +832,11 @@ def run_openapi():
                 yield sse_event({"type": "status", "message": "Enrichissement Gemini (cas d'erreur + auth)..."})
                 try:
                     agent = GeminiAgent(api_key)
+                    original_plan = json.loads(json.dumps(test_plan))
                     test_plan = agent.enrich_openapi_plan(test_plan, base_url)
+                    # Validation : restaurer les champs protégés si Gemini les a modifiés
+                    if hasattr(agent, '_validate_enriched_plan'):
+                        test_plan = agent._validate_enriched_plan(original_plan, test_plan)
                 except Exception as e:
                     yield sse_event({
                         "type": "warning",
@@ -833,241 +851,287 @@ def run_openapi():
                 "source": "openapi"
             })
             
-            # ─ 3.5 PHASE D'AUTHENTIFICATION AUTOMATIQUE ADAPTATIVE ──────────
-            # Nouvelle implémentation : analyse profonde du modèle + retry intelligent
-            spec = parser._spec
-            if spec:
-                auth_routes      = parser.detect_auth_routes(spec)
-                protected_routes = parser.detect_protected_routes(spec)
+            all_results = []
+            analysis = ""
+            done_sent = False
 
-                has_auth_routes  = auth_routes.get('login') is not None
-                has_protected    = len(protected_routes) > 0
+            try:
+                # ─ 3.5 PHASE D'AUTHENTIFICATION AUTOMATIQUE ADAPTATIVE ──────────
+                # Nouvelle implémentation : analyse profonde du modèle + retry intelligent
+                spec = parser._spec
+                if spec:
+                    auth_routes      = parser.detect_auth_routes(spec)
+                    protected_routes = parser.detect_protected_routes(spec)
 
-                if has_auth_routes and has_protected:
-                    yield sse_event({
-                        "type": "status",
-                        "message": "🔐 Routes d'authentification détectées"
-                    })
+                    has_auth_routes  = auth_routes.get('login') is not None
+                    has_protected    = len(protected_routes) > 0
 
-                    # ── ANALYSE PROFONDE du modèle de l'API ─────────────
-                    api_model = parser.analyze_api_model(spec)
-                    
-                    yield sse_event({
-                        "type": "status",
-                        "message": f"🔍 Modèle détecté : {api_model['identifier_type'] or 'inconnu'} ({api_model['identifier_field'] or '?'})"
-                    })
-
-                    # ── GÉNÉRATION INTELLIGENTE des credentials ─────────
-                    yield sse_event({
-                        "type": "status",
-                        "message": "🤖 Génération des credentials adaptés..."
-                    })
-
-                    agent = GeminiAgent(api_key) if api_key else GeminiAgent()
-                    
-                    executor = TestExecutor(base_url, auth_config=auth_config)
-                    
-                    try:
-                        # Nouveau run_auth_flow avec retry intelligent
-                        auth_result = executor.run_auth_flow(
-                            auth_routes=auth_routes,
-                            agent=agent,
-                            api_model=api_model,
-                            app_context=spec.get('info', {}).get('description', ''),
-                            max_attempts=3
-                        )
-                        
-                        attempts = auth_result.get('attempts', 1)
-                        if attempts > 1:
-                            yield sse_event({
-                                "type": "status",
-                                "message": f"↺ {attempts} tentative(s) nécessaires pour l'authentification"
-                            })
-                        
-                        # Streamer les résultats register si disponible
-                        if auth_result.get('register_result'):
-                            reg = auth_result['register_result']
-                            reg_status = reg.get('response_status', '?')
-                            reg_ok = reg_status in (200, 201, 409)
-                            yield sse_event({
-                                "type": "auth_step",
-                                "result": {
-                                    'step': 'register',
-                                    'status': 'PASS' if reg_ok else 'FAIL',
-                                    'message': f"POST {auth_routes['register']['path']} → {reg_status}",
-                                    'status_code': reg_status
-                                }
-                            })
-                        
-                        # Streamer les résultats login
-                        if auth_result.get('login_result'):
-                            login = auth_result['login_result']
-                            login_status = login.get('response_status', '?')
-                            login_ok = login_status in (200, 201)
-                            yield sse_event({
-                                "type": "auth_step",
-                                "result": {
-                                    'step': 'login',
-                                    'status': 'PASS' if login_ok else 'FAIL',
-                                    'message': f"POST {auth_routes['login']['path']} → {login_status}",
-                                    'status_code': login_status
-                                }
-                            })
-                        
-                        # Résultat final auth
-                        if auth_result['success']:
-                            token_preview = auth_result['token'][:20] + '...' if auth_result['token'] else ''
-                            yield sse_event({
-                                "type": "auth_success",
-                                "message": f"✅ JWT obtenu ({token_preview}) — {attempts} tentative(s) — injecté dans tous les appels"
-                            })
-                            
-                            # ✅ CRITICAL FIX: Injecter le token de manière intelligente
-                            try:
-                                # Détecter le schéma d'auth depuis la spec
-                                auth_scheme = parser.detect_auth_scheme(spec)
-                                
-                                # Injecter le token dans executor (avant les 35 tests!)
-                                injection_result = executor.inject_token(
-                                    token=auth_result['token'],
-                                    auth_scheme=auth_scheme
-                                )
-                                
-                                # Logger l'injection
-                                if injection_result['success']:
-                                    yield sse_event({
-                                        "type": "status",
-                                        "message": f"🔑 {injection_result['message']}"
-                                    })
-                                else:
-                                    yield sse_event({
-                                        "type": "status",
-                                        "message": f"⚠️ Injection failed: {injection_result['message']}"
-                                    })
-                            except Exception as inject_err:
-                                # Fallback: utiliser Bearer par défaut
-                                executor.inject_token(auth_result['token'])
-                                yield sse_event({
-                                    "type": "status",
-                                    "message": f"ℹ️ Token injected (Bearer - fallback)"
-                                })
-                        else:
-                            yield sse_event({
-                                "type": "auth_warning",
-                                "message": f"⚠️ Auth échouée : {auth_result['error']}"
-                            })
-                    
-                    except Exception as e:
-                        yield sse_event({
-                            "type": "auth_warning",
-                            "message": f"⚠️ Erreur authentification : {str(e)[:100]}"
-                        })
-                        executor = TestExecutor(base_url, auth_config=auth_config)
-                    
-                    # ✅ CRITICAL FIX: Exclure les routes d'authentification du plan de test
-                    # Parce qu'elles ont déjà été testées lors de run_auth_flow()
-                    if auth_result.get('success'):
-                        auth_endpoints = set()
-                        if auth_routes.get('register'):
-                            auth_endpoints.add(auth_routes['register']['path'].lower())
-                        if auth_routes.get('login'):
-                            auth_endpoints.add(auth_routes['login']['path'].lower())
-                        if auth_routes.get('refresh'):
-                            auth_endpoints.add(auth_routes['refresh']['path'].lower())
-                        
-                        # Filtrer les steps pour exclure les routes d'authentification
-                        filtered_steps = []
-                        for step_def in steps:
-                            endpoint = step_def.get('endpoint', '').lower()
-                            # Vérifier si ce step est une route d'auth
-                            is_auth_route = any(
-                                endpoint.startswith(auth_ep) or 
-                                endpoint == auth_ep 
-                                for auth_ep in auth_endpoints
-                            )
-                            if not is_auth_route:
-                                filtered_steps.append(step_def)
-                        
-                        steps = filtered_steps
+                    if has_auth_routes and has_protected:
                         yield sse_event({
                             "type": "status",
-                            "message": f"✂️ Filtrage : {len(filtered_steps)} tests restants (auth exclue)"
+                            "message": "🔐 Routes d'authentification détectées"
                         })
-                else:
-                    yield sse_event({
-                        "type": "status",
-                        "message": "🔓 Pas d'auth requise — démarrage des tests"
-                    })
-                    executor = TestExecutor(base_url, auth_config=auth_config)
-            else:
-                executor = TestExecutor(base_url, auth_config=auth_config)
-            
-            # ─ 4. Exécution step par step ────────────────────────────────
-            # (executor est maintenant initialisé avec le token JWT injecté intelligemment)
-            # Token injection: Bearer, API Key, Basic, OAuth2, ou custom scheme adapté
-            
-            all_results = []
-            for i, step_def in enumerate(steps):
-                try:
-                    result_obj = executor._execute_step(step_def)
-                    result = result_obj.to_dict()
-                    all_results.append(result)
-                    yield sse_event({"type": "step", "result": result})
-                except Exception as e:
-                    yield sse_event({
-                        "type": "step",
-                        "result": {
+
+                        # ── ANALYSE PROFONDE du modèle de l'API ─────────────
+                        api_model = parser.analyze_api_model(spec)
+                        
+                        yield sse_event({
+                            "type": "status",
+                            "message": f"🔍 Modèle détecté : {api_model['identifier_type'] or 'inconnu'} ({api_model['identifier_field'] or '?'})"
+                        })
+
+                        # ── GÉNÉRATION INTELLIGENTE des credentials ─────────
+                        yield sse_event({
+                            "type": "status",
+                            "message": "🤖 Génération des credentials adaptés..."
+                        })
+
+                        agent = GeminiAgent(api_key) if api_key else GeminiAgent()
+                        
+                        executor = TestExecutor(base_url, auth_config=auth_config)
+                        
+                        auth_result = {
+                            'success': False,
+                            'token': None,
+                            'token_type': 'Bearer',
+                            'error': None,
+                            'attempts': 0,
+                            'register_result': None,
+                            'login_result': None,
+                        }
+                        
+                        try:
+                            # Nouveau run_auth_flow avec retry intelligent
+                            auth_result = executor.run_auth_flow(
+                                auth_routes=auth_routes,
+                                agent=agent,
+                                api_model=api_model,
+                                app_context=spec.get('info', {}).get('description', ''),
+                                max_attempts=3
+                            )
+                            
+                            attempts = auth_result.get('attempts', 1)
+                            if attempts > 1:
+                                yield sse_event({
+                                    "type": "status",
+                                    "message": f"↺ {attempts} tentative(s) nécessaires pour l'authentification"
+                                })
+                            
+                            # Streamer les résultats register si disponible
+                            if auth_result.get('register_result'):
+                                reg = auth_result['register_result']
+                                reg_status = reg.get('response_status', '?')
+                                reg_ok = reg_status in (200, 201, 409)
+                                yield sse_event({
+                                    "type": "auth_step",
+                                    "result": {
+                                        'step': 'register',
+                                        'status': 'PASS' if reg_ok else 'FAIL',
+                                        'message': f"POST {auth_routes['register']['path']} → {reg_status}",
+                                        'status_code': reg_status
+                                    }
+                                })
+                            
+                            # Streamer les résultats login
+                            if auth_result.get('login_result'):
+                                login = auth_result['login_result']
+                                login_status = login.get('response_status', '?')
+                                login_ok = login_status in (200, 201)
+                                yield sse_event({
+                                    "type": "auth_step",
+                                    "result": {
+                                        'step': 'login',
+                                        'status': 'PASS' if login_ok else 'FAIL',
+                                        'message': f"POST {auth_routes['login']['path']} → {login_status}",
+                                        'status_code': login_status
+                                    }
+                                })
+                            
+                            # Résultat final auth
+                            if auth_result['success']:
+                                token_preview = auth_result['token'][:20] + '...' if auth_result['token'] else ''
+                                yield sse_event({
+                                    "type": "auth_success",
+                                    "message": f"✅ JWT obtenu ({token_preview}) — {attempts} tentative(s) — injecté dans tous les appels"
+                                })
+                                
+                                # ✅ CRITICAL FIX: Injecter le token de manière intelligente
+                                try:
+                                    # Détecter le schéma d'auth depuis la spec
+                                    auth_scheme = parser.detect_auth_scheme(spec)
+                                    
+                                    # Injecter le token dans executor (avant les 35 tests!)
+                                    injection_result = executor.inject_token(
+                                        token=auth_result['token'],
+                                        auth_scheme=auth_scheme
+                                    )
+                                    
+                                    # Logger l'injection
+                                    if injection_result['success']:
+                                        yield sse_event({
+                                            "type": "status",
+                                            "message": f"🔑 {injection_result['message']}"
+                                        })
+                                    else:
+                                        yield sse_event({
+                                            "type": "status",
+                                            "message": f"⚠️ Injection failed: {injection_result['message']}"
+                                        })
+                                except Exception as inject_err:
+                                    # Fallback: utiliser Bearer par défaut
+                                    executor.inject_token(auth_result['token'])
+                                    yield sse_event({
+                                        "type": "status",
+                                        "message": f"ℹ️ Token injected (Bearer - fallback)"
+                                    })
+                            else:
+                                yield sse_event({
+                                    "type": "auth_warning",
+                                    "message": f"⚠️ Auth échouée : {auth_result['error']}"
+                                })
+                        
+                        except Exception as e:
+                            auth_result = {
+                                'success': False,
+                                'token': None,
+                                'token_type': 'Bearer',
+                                'error': str(e)[:100],
+                                'attempts': 0,
+                                'register_result': None,
+                                'login_result': None,
+                            }
+                            yield sse_event({
+                                "type": "auth_warning",
+                                "message": f"⚠️ Erreur authentification : {str(e)[:100]}"
+                            })
+                            executor = TestExecutor(base_url, auth_config=auth_config)
+                        
+                        # ✅ CRITICAL FIX: Exclure les routes d'authentification du plan de test
+                        # Parce qu'elles ont déjà été testées lors de run_auth_flow()
+                        if auth_result.get('success'):
+                            auth_endpoints = set()
+                            if auth_routes.get('register'):
+                                auth_endpoints.add(auth_routes['register']['path'].lower())
+                            if auth_routes.get('login'):
+                                auth_endpoints.add(auth_routes['login']['path'].lower())
+                            if auth_routes.get('refresh'):
+                                auth_endpoints.add(auth_routes['refresh']['path'].lower())
+                            
+                            # Filtrer les steps pour exclure les routes d'authentification
+                            filtered_steps = []
+                            for step_def in steps:
+                                endpoint = step_def.get('endpoint', '').lower()
+                                # Vérifier si ce step est une route d'auth
+                                is_auth_route = any(
+                                    endpoint.startswith(auth_ep) or 
+                                    endpoint == auth_ep 
+                                    for auth_ep in auth_endpoints
+                                )
+                                if not is_auth_route:
+                                    filtered_steps.append(step_def)
+                            steps = filtered_steps
+                            yield sse_event({
+                                "type": "status",
+                                "message": f"✂️ Filtrage : {len(filtered_steps)} tests restants (auth exclue)"
+                            })
+                    
+                # ─ 4. Exécution step par step ────────────────────────────────
+                # (executor est maintenant initialisé avec le token JWT injecté intelligemment)
+                # Token injection: Bearer, API Key, Basic, OAuth2, ou custom scheme adapté
+                for i, step_def in enumerate(steps):
+                    try:
+                        result_obj = executor._execute_step(step_def)
+                        result = result_obj.to_dict()
+                        all_results.append(result)
+                        yield sse_event({"type": "step", "result": result})
+
+                        # Streamer le contexte capturé (pour OpenAPI context carry)
+                        if step_def.get("action", "").endswith("_REQUEST") and result.get("status") == "PASS":
+                            context_data = executor.context.all()
+                            if context_data:
+                                yield sse_event({
+                                    "type": "context_captured",
+                                    "context": context_data,
+                                    "message": f"📎 Contexte capturé : {context_data}"
+                                })
+                    except Exception as e:
+                        error_result = {
                             "step": i + 1,
                             "description": step_def.get("description", "Unnamed step"),
                             "status": "ERROR",
                             "message": str(e)[:200],
                             "duration_ms": 0
                         }
-                    })
-                time.sleep(0.05)
-            
-            # ─ 5. Analyse Gemini et done ────────────────────────────────
-            analysis = ""
-            try:
-                agent = GeminiAgent(api_key)
-                analysis = agent.analyze_results(test_plan, all_results)
-            except Exception:
-                pass
-            
-            passed = sum(1 for r in all_results if r.get("status") == "PASS")
-            
-            # Sauvegarder en historique
-            if history_db:
+                        all_results.append(error_result)
+                        yield sse_event({"type": "step", "result": error_result})
+                    time.sleep(0.05)
+
+                # ─ 5. Analyse Gemini et done ────────────────────────────────
                 try:
-                    summary = {
-                        "total": len(all_results),
-                        "passed": passed,
-                        "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
-                        "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
-                        "success_rate": (passed / len(all_results) * 100) if all_results else 0,
-                    }
-                    history_db.save_run(
-                        "OPENAPI",
-                        base_url,
-                        test_plan.get("scenario_title", "OpenAPI Test")[:100],
-                        0,
-                        summary
-                    )
+                    agent = GeminiAgent(api_key)
+                    analysis = agent.analyze_results(test_plan, all_results)
                 except Exception:
-                    pass  # Ignore history failures
-            
-            yield sse_event({
-                "type": "done",
-                "analysis": analysis,
-                "summary": {
-                    "passed": passed,
-                    "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
-                    "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
-                    "total": len(all_results),
-                    "source": "openapi",
-                }
-            })
-            
+                    analysis = ""
+
+                passed = sum(1 for r in all_results if r.get("status") == "PASS")
+                failed = sum(1 for r in all_results if r.get("status") == "FAIL")
+                errors = sum(1 for r in all_results if r.get("status") == "ERROR")
+                total = len(all_results)
+
+                # Sauvegarder en historique
+                if history_db:
+                    try:
+                        summary = {
+                            "total": total,
+                            "passed": passed,
+                            "failed": failed,
+                            "errors": errors,
+                            "success_rate": (passed / total * 100) if total > 0 else 0,
+                        }
+                        history_db.save_run(
+                            "standard",
+                            base_url,
+                            test_plan.get("scenario_title", "OpenAPI Test")[:100],
+                            0,
+                            summary
+                        )
+                    except Exception:
+                        pass
+
+                yield sse_event({
+                    "type": "done",
+                    "analysis": analysis,
+                    "summary": {
+                        "passed": passed,
+                        "failed": failed,
+                        "errors": errors,
+                        "total": total,
+                        "source": "openapi",
+                    }
+                })
+                done_sent = True
+
+            except Exception as e:
+                yield sse_event({"type": "error", "message": str(e)})
+
+            finally:
+                if not done_sent:
+                    passed = sum(1 for r in all_results if r.get("status") == "PASS")
+                    failed = sum(1 for r in all_results if r.get("status") == "FAIL")
+                    errors = sum(1 for r in all_results if r.get("status") == "ERROR")
+                    total = len(all_results)
+                    yield sse_event({
+                        "type": "done",
+                        "analysis": analysis,
+                        "summary": {
+                            "passed": passed,
+                            "failed": failed,
+                            "errors": errors,
+                            "total": total,
+                            "source": "openapi",
+                        }
+                    })
+
         except Exception as e:
             yield sse_event({"type": "error", "message": str(e)})
 
@@ -1112,40 +1176,43 @@ def run_openapi_file():
                 from core.openapi_parser import OpenAPIParser
                 from core.gemini_agent import GeminiAgent
                 from core.test_executor import TestExecutor
-                
+
                 parser = OpenAPIParser(url)
-                
+
                 # ─ 1. Chargement de la spec depuis le fichier temporaire ─────────
                 yield sse_event({"type": "status", "message": f"Chargement du fichier {filename}..."})
-                
+
                 try:
                     spec_dict = parser.load_from_file(tmp_path)
                 except Exception as e:
                     yield sse_event({"type": "error", "message": f"Spec invalide : {str(e)}"})
                     return
-                
+
                 info = parser.get_info()
                 yield sse_event({"type": "spec_info", "info": info})
-                
+
                 # ─ 2. Génération du plan ────────────────────────────────────────
                 yield sse_event({
                     "type": "status",
                     "message": f"Génération du plan ({info['endpoints_count']} endpoints)..."
                 })
                 test_plan = parser.generate_test_plan(mode=test_mode)
-                
+
                 # ─ 3. Enrichissement Gemini (optionnel) ──────────────────────────
                 if enrich and key:
                     yield sse_event({"type": "status", "message": "Enrichissement Gemini..."})
                     try:
                         agent = GeminiAgent(key)
+                        original_plan = json.loads(json.dumps(test_plan))
                         test_plan = agent.enrich_openapi_plan(test_plan, url)
+                        if hasattr(agent, '_validate_enriched_plan'):
+                            test_plan = agent._validate_enriched_plan(original_plan, test_plan)
                     except Exception as e:
                         yield sse_event({
                             "type": "warning",
                             "message": f"Enrichissement ignoré : {str(e)[:100]}"
                         })
-                
+
                 steps = test_plan.get("steps", [])
                 yield sse_event({
                     "type": "plan",
@@ -1153,79 +1220,118 @@ def run_openapi_file():
                     "total": len(steps),
                     "source": "openapi_file"
                 })
-                
-                # ─ 4. Exécution step par step ────────────────────────────────────
-                executor = TestExecutor(url)
-                
+
                 all_results = []
-                for i, step_def in enumerate(steps):
-                    try:
-                        result_obj = executor._execute_step(step_def)
-                        result = result_obj.to_dict()
-                        all_results.append(result)
-                        yield sse_event({"type": "step", "result": result})
-                    except Exception as e:
-                        yield sse_event({
-                            "type": "step",
-                            "result": {
+                analysis = ""
+                done_sent = False
+
+                try:
+                    executor = TestExecutor(url)
+                    for i, step_def in enumerate(steps):
+                        try:
+                            result_obj = executor._execute_step(step_def)
+                            result = result_obj.to_dict()
+                            all_results.append(result)
+                            yield sse_event({"type": "step", "result": result})
+
+                            if step_def.get("action", "").endswith("_REQUEST") and result.get("status") == "PASS":
+                                context_data = executor.context.all()
+                                if context_data:
+                                    yield sse_event({
+                                        "type": "context_captured",
+                                        "context": context_data,
+                                        "message": f"📎 Contexte capturé : {context_data}"
+                                    })
+                        except Exception as e:
+                            error_result = {
                                 "step": i + 1,
                                 "description": step_def.get("description", "Unnamed step"),
                                 "status": "ERROR",
                                 "message": str(e)[:200],
                                 "duration_ms": 0
                             }
-                        })
-                    time.sleep(0.05)
-                
-                # ─ 5. Analyse et done ──────────────────────────────────────────────
-                analysis = ""
-                try:
-                    if key:
-                        agent = GeminiAgent(key)
-                        analysis = agent.analyze_results(test_plan, all_results)
-                except Exception:
-                    pass
-                
-                passed = sum(1 for r in all_results if r.get("status") == "PASS")
-                
-                # Sauvegarder en historique
-                if history_db:
+                            all_results.append(error_result)
+                            yield sse_event({"type": "step", "result": error_result})
+
+                        time.sleep(0.05)
+
                     try:
-                        summary = {
-                            "total": len(all_results),
-                            "passed": passed,
-                            "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
-                            "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
-                            "success_rate": (passed / len(all_results) * 100) if all_results else 0,
-                        }
-                        history_db.save_run(
-                            "OPENAPI",
-                            url,
-                            f"{filename} ({info['endpoints_count']} endpoints)"[:100],
-                            0,
-                            summary
-                        )
+                        if key:
+                            agent = GeminiAgent(key)
+                            analysis = agent.analyze_results(test_plan, all_results)
                     except Exception:
-                        pass  # Ignore history failures
-                
-                yield sse_event({
-                    "type": "done",
-                    "analysis": analysis,
-                    "summary": {
-                        "passed": passed,
-                        "failed": sum(1 for r in all_results if r.get("status") == "FAIL"),
-                        "errors": sum(1 for r in all_results if r.get("status") == "ERROR"),
-                        "total": len(all_results),
-                        "source": "openapi_file",
-                    }
-                })
-                
+                        analysis = ""
+
+                    passed = sum(1 for r in all_results if r.get("status") == "PASS")
+                    failed = sum(1 for r in all_results if r.get("status") == "FAIL")
+                    errors = sum(1 for r in all_results if r.get("status") == "ERROR")
+                    total = len(all_results)
+
+                    if history_db:
+                        try:
+                            summary = {
+                                "total": total,
+                                "passed": passed,
+                                "failed": failed,
+                                "errors": errors,
+                                "success_rate": (passed / total * 100) if total > 0 else 0,
+                            }
+                            history_db.save_run(
+                                "standard",
+                                url,
+                                f"{filename} ({info['endpoints_count']} endpoints)"[:100],
+                                0,
+                                summary
+                            )
+                        except Exception:
+                            pass
+
+                    yield sse_event({
+                        "type": "done",
+                        "analysis": analysis,
+                        "summary": {
+                            "passed": passed,
+                            "failed": failed,
+                            "errors": errors,
+                            "total": total,
+                            "source": "openapi_file",
+                        }
+                    })
+                    done_sent = True
+
+                except Exception as e:
+                    yield sse_event({"type": "error", "message": str(e)})
+
+                finally:
+                    if not done_sent:
+                        passed = sum(1 for r in all_results if r.get("status") == "PASS")
+                        failed = sum(1 for r in all_results if r.get("status") == "FAIL")
+                        errors = sum(1 for r in all_results if r.get("status") == "ERROR")
+                        total = len(all_results)
+                        yield sse_event({
+                            "type": "done",
+                            "analysis": analysis,
+                            "summary": {
+                                "passed": passed,
+                                "failed": failed,
+                                "errors": errors,
+                                "total": total,
+                                "source": "openapi_file",
+                            }
+                        })
+
             except Exception as e:
                 yield sse_event({"type": "error", "message": str(e)})
-            finally:
-                # Nettoyage systématique du fichier temporaire
-                if os.path.exists(tmp_path):
-                    os.unlink(tmp_path)
+
+        return Response(
+            generate(),
+            mimetype='text/event-stream',
+            headers={
+                'Cache-Control':    'no-cache',
+                'X-Accel-Buffering': 'no',
+                'Connection':        'keep-alive'
+            }
+        )
 
         return Response(
             generate(),
@@ -1324,11 +1430,15 @@ def download_report():
 def launch_web(port: int = 7777, open_browser: bool = True):
     """Lance le serveur web et ouvre le navigateur."""
     global history_db
-    
-    # Initialize history database
-    if HistoryDB:
-        history_db = HistoryDB()
-    
+
+    # Ne pas ré-instancier si déjà initialisé (flask run / import module)
+    if HistoryDB and history_db is None:
+        try:
+            history_db = HistoryDB()
+        except Exception as e:
+            print(f"[HistoryDB] Erreur init : {e}")
+            history_db = None
+
     print(f"\n{'='*55}")
     print(f"  🤖 QA Gemini Tool — Mission Control")
     print(f"  Dashboard : http://localhost:{port}")

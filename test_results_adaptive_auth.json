@@ -1,0 +1,290 @@
+{
+  "timestamp": "La date du jour estÿ: 13/03/2026 \nEntrez la nouvelle dateÿ: (jj-mm-aa)",
+  "api": "KoCo API",
+  "auth_success": true,
+  "tests_passed": 0,
+  "tests_failed": 35,
+  "success_rate": 0.0,
+  "results": [
+    {
+      "step": 1,
+      "method": "GET",
+      "endpoint": "/api/v1/auth/register",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 2,
+      "method": "GET",
+      "endpoint": "/api/v1/auth/login",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 3,
+      "method": "GET",
+      "endpoint": "/api/v1/auth/refresh",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 4,
+      "method": "GET",
+      "endpoint": "/api/v1/market/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 5,
+      "method": "GET",
+      "endpoint": "/api/v1/market/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 6,
+      "method": "GET",
+      "endpoint": "/api/v1/market/nearby",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 7,
+      "method": "GET",
+      "endpoint": "/api/v1/market/1/ratings",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 8,
+      "method": "GET",
+      "endpoint": "/api/v1/orders/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 9,
+      "method": "GET",
+      "endpoint": "/api/v1/orders/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 10,
+      "method": "GET",
+      "endpoint": "/api/v1/orders/1/pay",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 11,
+      "method": "GET",
+      "endpoint": "/api/v1/orders/1/finish",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 12,
+      "method": "GET",
+      "endpoint": "/api/v1/orders/1/validate",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 13,
+      "method": "GET",
+      "endpoint": "/api/v1/orders/1/accept",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 14,
+      "method": "GET",
+      "endpoint": "/api/v1/orders/1/dispute",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 15,
+      "method": "GET",
+      "endpoint": "/api/v1/wallet/me",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 16,
+      "method": "GET",
+      "endpoint": "/api/v1/wallet/deposit",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 17,
+      "method": "GET",
+      "endpoint": "/api/v1/wallet/withdraw",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 18,
+      "method": "GET",
+      "endpoint": "/api/v1/transactions/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 19,
+      "method": "GET",
+      "endpoint": "/api/v1/escrow/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 20,
+      "method": "GET",
+      "endpoint": "/api/v1/notifications/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 21,
+      "method": "GET",
+      "endpoint": "/api/v1/notifications/register",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 22,
+      "method": "GET",
+      "endpoint": "/api/v1/notifications/1/read",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 23,
+      "method": "GET",
+      "endpoint": "/api/v1/notifications/1",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 24,
+      "method": "GET",
+      "endpoint": "/api/v1/ratings/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 25,
+      "method": "GET",
+      "endpoint": "/api/v1/ratings/me/ratings",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 26,
+      "method": "GET",
+      "endpoint": "/api/v1/chat/conversations",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 27,
+      "method": "GET",
+      "endpoint": "/api/v1/chat/conversations",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 28,
+      "method": "GET",
+      "endpoint": "/api/v1/chat/conversations/1",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 29,
+      "method": "GET",
+      "endpoint": "/api/v1/chat/conversations/1/messages",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 30,
+      "method": "GET",
+      "endpoint": "/api/v1/chat/messages",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 31,
+      "method": "GET",
+      "endpoint": "/api/v1/listings/1/images/1",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 32,
+      "method": "GET",
+      "endpoint": "/api/v1/artisan/stats",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 33,
+      "method": "GET",
+      "endpoint": "/api/v1/users/me",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 34,
+      "method": "GET",
+      "endpoint": "/api/v1/users/1/ratings",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 35,
+      "method": "GET",
+      "endpoint": "/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    }
+  ]
+}
