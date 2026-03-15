@@ -259,7 +259,12 @@ def run_security():
                         # ═══════════════════════════════════════════════════════
                         # UTILISER LE FRAMEWORK DÉTECTÉ AU LIEU DE HARDCODER
                         # ═══════════════════════════════════════════════════════
-                        fixes = fix_advisor.generate_fixes_batch(vulns, framework, app_desc, max_fixes=5)
+                        fixes = fix_advisor.generate_fixes_batch(
+                            vulns,
+                            app_framework=framework,
+                            app_description=app_desc,
+                            max_fixes=5
+                        )
                         yield sse_event({"type": "fixes", "fixes": fixes[:3]})
                 except Exception:
                     pass  # Fixes optionnels

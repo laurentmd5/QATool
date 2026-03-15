@@ -1175,14 +1175,11 @@ class CLIv2:
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
-    def _check_connectivity(self, base_url: str):
-        executor = TestExecutor(base_url)
-        self.log(f"Vérification de {base_url}...", style="dim")
-        ok, msg = executor.check_connectivity()
-        if ok:
-            self.log(f"✅ {msg}", style="green")
-        else:
-            self.log(f"⚠️  {msg} (l'application n'est peut-être pas démarrée)", style="yellow")
+    def _save_output(self, output_path: str, mode: str, test_plan: dict, results: list,
+                     base_url: str, **kwargs):
+        """Sauvegarde le rapport d'exécution (HTML/JSON/TXT)."""
+        if not output_path:
+            return
 
         try:
             saved = self.reporter.auto_save(mode, output_path, test_plan, results, base_url, **kwargs)
