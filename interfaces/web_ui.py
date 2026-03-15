@@ -20,6 +20,7 @@ from core.gemini_agent import GeminiAgent
 from core.test_executor import TestExecutor
 from core.sentinel import SentinelRunner
 from core.security_auditor import SecurityAuditor, SecurityAuditorV2
+from core.framework_detector import FrameworkDetector
 from core.notifier import Notifier
 from core.fix_advisor import FixAdvisor
 
@@ -177,7 +178,23 @@ def run_security():
             return
 
         try:
-            auditor = SecurityAuditor(base_url, api_key)
+            # ═══════════════════════════════════════════════════════════════════
+            # ÉTAPE 1: Détecter le framework (Phase 1.3)
+            # ═══════════════════════════════════════════════════════════════════
+            detector = FrameworkDetector()
+            framework, confidence = detector.detect(base_url, app_desc, verbose=False)
+            
+            yield sse_event({
+                "type": "framework_detected",
+                "framework": framework,
+                "confidence": confidence,
+                "message": f"Framework détecté : {framework.upper()} ({confidence:.0%})"
+            })
+            
+            # ═══════════════════════════════════════════════════════════════════
+            # ÉTAPE 2: Créer l'auditer avec le framework détecté
+            # ═══════════════════════════════════════════════════════════════════
+            auditor = SecurityAuditor(base_url, api_key, framework=framework)
 
             # Génération du plan d'audit
             audit_plan = auditor.generate_audit_plan(app_desc)
@@ -239,7 +256,10 @@ def run_security():
                 try:
                     fix_advisor = FixAdvisor(api_key)
                     if fix_advisor.is_configured():
-                        fixes = fix_advisor.generate_fixes_batch(vulns, "flask", app_desc, max_fixes=5)
+                        # ═══════════════════════════════════════════════════════
+                        # UTILISER LE FRAMEWORK DÉTECTÉ AU LIEU DE HARDCODER
+                        # ═══════════════════════════════════════════════════════
+                        fixes = fix_advisor.generate_fixes_batch(vulns, framework, app_desc, max_fixes=5)
                         yield sse_event({"type": "fixes", "fixes": fixes[:3]})
                 except Exception:
                     pass  # Fixes optionnels
@@ -267,11 +287,28 @@ def run_security():
 @app.route("/run/security-v2")
 def run_security_v2():
     base_url = request.args.get("url", "").strip()
+    app_desc = request.args.get("desc", "").strip()
     auth_config = get_auth_config()
 
     def generate():
         try:
-            auditor = SecurityAuditorV2(base_url)
+            # ═══════════════════════════════════════════════════════════════════
+            # ÉTAPE 1: Détecter le framework (Phase 1.3)
+            # ═══════════════════════════════════════════════════════════════════
+            detector = FrameworkDetector()
+            framework, confidence = detector.detect(base_url, app_desc, verbose=False)
+            
+            yield sse_event({
+                "type": "framework_detected",
+                "framework": framework,
+                "confidence": confidence,
+                "message": f"Framework détecté : {framework.upper()} ({confidence:.0%})"
+            })
+            
+            # ═══════════════════════════════════════════════════════════════════
+            # ÉTAPE 2: Créer l'auditer V2 avec le framework détecté
+            # ═══════════════════════════════════════════════════════════════════
+            auditor = SecurityAuditorV2(base_url, framework=framework)
             
             # Compter les tests disponibles
             from core.security_auditor import REAL_SECURITY_TESTS

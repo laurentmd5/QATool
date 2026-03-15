@@ -37,14 +37,24 @@
 
 ---
 
-### PHASE 1.3: Web UI Integration
-- [ ] **Task 1.3.1**: Read `interfaces/web_ui.py` `/run/security` endpoint
-- [ ] **Task 1.3.2**: Add framework detector call in SSE stream
-- [ ] **Task 1.3.3**: Emit "framework_detected" event
-- [ ] **Task 1.3.4**: Pass framework to SecurityAuditor + FixAdvisor
-- [ ] **Task 1.3.5**: Test on dashboard (no crashes)
+### PHASE 1.3: Web UI Integration 🟡
+- [x] **Task 1.3.1**: Read `interfaces/web_ui.py` `/run/security` endpoint  
+- [x] **Task 1.3.2**: Add framework detector call in SSE stream  
+- [x] **Task 1.3.3**: Emit "framework_detected" event  
+- [x] **Task 1.3.4**: Pass framework to SecurityAuditor + FixAdvisor  
+- [x] **Task 1.3.5**: Modify `/run/security-v2` for framework detection
+- [ ] **Task 1.3.6**: Test on dashboard (no crashes)
 
-**ETA**: Day 5-6 | **Owner**: Backend Engineer
+**Status**: 🟡 IN PROGRESS (Code changes complete) | **Tests**: Pending (manual dashboard test)
+
+**Changes Made**:
+- Imported FrameworkDetector in web_ui.py
+- Added framework detection at start of `/run/security` endpoint
+- Emit "framework_detected" SSE event with framework and confidence
+- Pass detected framework to SecurityAuditor (not hardcoded "flask")
+- Pass detected framework to FixAdvisor (not hardcoded "flask")
+- Same modifications applied to `/run/security-v2` endpoint
+- Modified SecurityAuditorV2.__init__ to accept `framework` parameter
 
 ---
 
