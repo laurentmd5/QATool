@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from core.gemini_agent import GeminiAgent
 from core.test_executor import TestExecutor
 from core.security_auditor import SecurityAuditor, SecurityCheck
+from core.framework_detector import FrameworkDetector
 from core.sentinel import SentinelRunner, BaselineSnapshot
 from core.reporter import Reporter
 from core.notifier import Notifier
@@ -364,14 +365,36 @@ class CLIv2:
 
         app_desc = self.ask("📋 Description de l'application (optionnel)", default="")
 
+        # ═══════════════════════════════════════════════════════════════════
+        # ÉTAPE 1: Détecter le framework (Phase 1.3)
+        # ═══════════════════════════════════════════════════════════════════
+        if HAS_RICH:
+            self.console.print("[dim]Détection du framework API...[/dim]")
+        else:
+            print("Détection du framework...")
+
+        try:
+            detector = FrameworkDetector()
+            framework, confidence = detector.detect(base_url, app_desc, verbose=False)
+            self.log(f"🔍 Framework détecté : {framework.upper()} ({confidence:.0%})", 
+                    style="cyan" if HAS_RICH else None)
+        except Exception as e:
+            framework = "generic"
+            confidence = 0.0
+            self.log(f"⚠️  Détection échouée, fallback à 'generic': {e}", 
+                    style="yellow" if HAS_RICH else None)
+
         if HAS_RICH:
             self.console.print("[dim]Génération du plan d'audit par Gemini...[/dim]")
         else:
             print("Génération du plan d'audit...")
 
+        # ═══════════════════════════════════════════════════════════════════
+        # ÉTAPE 2: Créer l'auditer avec le framework détecté
+        # ═══════════════════════════════════════════════════════════════════
         # 1. Générer le plan d'audit
         try:
-            auditor = SecurityAuditor(base_url, api_key)
+            auditor = SecurityAuditor(base_url, api_key, framework=framework)
             audit_plan = auditor.generate_audit_plan(app_desc)
         except Exception as e:
             self.log(f"❌ Erreur : {e}", style="red")
@@ -437,9 +460,12 @@ class CLIv2:
         if self.fix_advisor and vulns:
             self.log("🔧 Génération des recommendations de fix par Gemini...", style="dim")
             try:
+                # ═══════════════════════════════════════════════════════
+                # UTILISER LE FRAMEWORK DÉTECTÉ AU LIEU DE HARDCODER
+                # ═══════════════════════════════════════════════════════
                 fixes = self.fix_advisor.generate_fixes_batch(
                     vulns,
-                    app_framework="flask",
+                    app_framework=framework,  # ✅ Framework détecté, pas "flask" hardcodé
                     app_description=app_desc or ""
                 )
                 if fixes:
