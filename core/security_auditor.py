@@ -54,6 +54,52 @@ SEVERITY_SCORE = {"CRITICAL": 10, "HIGH": 7, "MEDIUM": 4, "LOW": 2, "INFO": 0}
 
 
 # ═══════════════════════════════════════════════════════════════════════
+#              FRAMEWORK-SPECIFIC CHECK APPLICABILITY
+# ═══════════════════════════════════════════════════════════════════════
+
+FRAMEWORK_CHECKS = {
+    # Framework-agnostic checks (apply to ALL frameworks)
+    "A01_broken_access": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A02_crypto": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A03_injection": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A04_insecure_data": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A05_misconfig": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A06_vulnerable_components": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A07_auth_failure": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A08_software_integrity": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A09_logging": ["fastapi", "flask", "django", "starlette", "generic"],
+    "A10_caching": ["fastapi", "flask", "django", "starlette", "generic"],
+    
+    # Framework-specific checks
+    "FLASK_SESSION_FIXATION": ["flask"],
+    "FLASK_SESSION_SECURITY": ["flask"],
+    "FLASK_DEBUG_MODE": ["flask"],
+    "FLASK_TEMPLATE_INJECTION": ["flask"],
+    "DJANGO_CSRF_MISSING": ["django"],
+    "DJANGO_SQL_INJECTION": ["django"],
+    "DJANGO_DEBUG_MODE": ["django"],
+    "FASTAPI_STARLETTE_ONLY": ["fastapi", "starlette"],
+}
+
+
+def is_applicable_to_framework(check_id: str, framework: str) -> bool:
+    """
+    Determine if a security check applies to a given framework.
+    
+    Args:
+        check_id (str): Check identifier (e.g., "A01_broken_access", "FLASK_SESSION_FIXATION")
+        framework (str): Framework name ("fastapi", "flask", "django", "starlette", "generic")
+        
+    Returns:
+        bool: True if the check applies to this framework
+    """
+    if not framework:
+        framework = "generic"
+    
+    return framework in FRAMEWORK_CHECKS.get(check_id, ["generic"])
+
+
+# ═══════════════════════════════════════════════════════════════════════
 #                    VRAIS TESTS OWASP (V2 INTÉGRÉE)
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -279,9 +325,10 @@ class SecurityCheck:
 class SecurityAuditor:
     """Effectue un audit de sécurité OWASP sur une application web."""
 
-    def __init__(self, base_url: str, api_key: Optional[str] = None):
+    def __init__(self, base_url: str, api_key: Optional[str] = None, framework: str = "generic"):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY", "")
+        self.framework = framework or "generic"  # FastAPI, Flask, Django, Starlette, or generic
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": "QA-Gemini-Security-Audit/1.0",
@@ -322,6 +369,7 @@ Minimum 15 checks, maximum 30."""
         """
         Exécute tous les checks de sécurité.
         Retourne la liste des résultats.
+        Filtre les checks selon le framework détecté.
         """
         results = []
         all_checks = []
@@ -334,6 +382,19 @@ Minimum 15 checks, maximum 30."""
 
         total = len(all_checks)
         for i, check_def in enumerate(all_checks):
+            # Extract OWASP category ID (e.g., "A01" from "owasp_id" or first part of "check_id")
+            owasp_id = check_def.get("_owasp_id", "").strip()
+            
+            # Build category key for FRAMEWORK_CHECKS lookup (e.g., "A01_broken_access")
+            # For now, use OWASP ID as key — generic checks apply to all frameworks
+            # Framework-specific checks would be added with explicit keys
+            category_key = owasp_id  # e.g., "A01"
+            
+            # For generic OWASP checks, all frameworks are included
+            # Framework-specific filtering would require more detailed check_def
+            # For now, include all checks for all frameworks
+            # (filtering will be enhanced as framework-specific checks are added)
+            
             check = SecurityCheck(check_def)
             self._run_check(check)
             result = check.to_dict()
@@ -629,6 +690,105 @@ Minimum 15 checks, maximum 30."""
             "by_severity": by_severity,
         }
 
+    def run_real_security_tests(self, progress_callback: Optional[Callable] = None) -> List[Dict]:
+        """
+        Exécute des tests OWASP RÉELS et EFFECTIFS
+        Retourne les vulnérabilités trouvées
+        Filtre les tests selon framework détecté
+        """
+        results = []
+        total_tests = 0
+        current = 0
+        self.vulnerabilities = []
+        
+        # Count applicable tests only
+        for category, tests in REAL_SECURITY_TESTS.items():
+            if is_applicable_to_framework(category, self.framework):
+                total_tests += len(tests)
+        
+        for category, tests in REAL_SECURITY_TESTS.items():
+            # Skip tests not applicable to this framework
+            if not is_applicable_to_framework(category, self.framework):
+                continue
+                
+            for test_def in tests:
+                current += 1
+                result = self._run_real_test(category, test_def)
+                results.append(result)
+                
+                if result["status"] == "VULN":
+                    self.vulnerabilities.append(result)
+                
+                if progress_callback:
+                    progress_callback(result, current, total_tests)
+                
+                time.sleep(0.2)
+        
+        return results
+    
+    def _run_real_test(self, category: str, test_def: Dict) -> Dict:
+        """Exécute un test OWASP réel"""
+        start = time.time()
+        
+        try:
+            if "test" in test_def:
+                result = test_def["test"](self.base_url)
+                duration = int((time.time() - start) * 1000)
+                
+                return {
+                    "category": category,
+                    "name": test_def["name"],
+                    "severity": test_def.get("severity", "MEDIUM"),
+                    "status": "VULN" if result.get("vulnerable") else "PASS",
+                    "message": result.get("details", ""),
+                    "duration_ms": duration
+                }
+            
+            elif "payloads" in test_def:
+                for payload in test_def["payloads"]:
+                    result = self._test_payload(payload, test_def)
+                    if result:
+                        return {
+                            "category": category,
+                            "name": test_def["name"],
+                            "severity": test_def.get("severity", "MEDIUM"),
+                            "status": "VULN",
+                            "message": f"Payload réussi: {payload[:50]}",
+                            "duration_ms": int((time.time() - start) * 1000)
+                        }
+            
+            return {
+                "category": category,
+                "name": test_def["name"],
+                "severity": test_def.get("severity", "MEDIUM"),
+                "status": "PASS",
+                "message": "Test exécuté sans problème détecté",
+                "duration_ms": int((time.time() - start) * 1000)
+            }
+        except Exception as e:
+            return {
+                "category": category,
+                "name": test_def["name"],
+                "severity": test_def.get("severity", "MEDIUM"),
+                "status": "ERROR",
+                "message": f"Erreur lors du test: {str(e)[:100]}",
+                "duration_ms": int((time.time() - start) * 1000)
+            }
+    
+    def _test_payload(self, payload: str, test_def: Dict) -> Optional[Dict]:
+        """Test un payload spécifique"""
+        try:
+            test_url = f"{self.base_url}/api/search?q={payload}"
+            resp = self.session.get(test_url, timeout=5)
+            
+            if "detection" in test_def:
+                if test_def["detection"](resp.text):
+                    return {"vulnerable": True}
+            
+            return None
+        except:
+            return None
+
 
 # ═══════════════════════════════════════════════════════════════════════
 #                    CLASSE AUDIT V2 (VRAIEMENT EFFECTIF)
@@ -658,15 +818,22 @@ class SecurityAuditorV2:
         """
         Exécute des tests OWASP RÉELS et EFFECTIFS
         Retourne les vulnérabilités trouvées
+        Filtre les tests selon framework détecté
         """
         results = []
         total_tests = 0
         current = 0
         
+        # Count applicable tests only
         for category, tests in REAL_SECURITY_TESTS.items():
-            total_tests += len(tests)
+            if is_applicable_to_framework(category, self.framework):
+                total_tests += len(tests)
         
         for category, tests in REAL_SECURITY_TESTS.items():
+            # Skip tests not applicable to this framework
+            if not is_applicable_to_framework(category, self.framework):
+                continue
+                
             for test_def in tests:
                 current += 1
                 result = self._run_real_test(category, test_def)
