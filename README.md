@@ -2,7 +2,7 @@
 
 **Tests QA · Audit Sécurité OWASP · Surveillance Sentinelle · OpenAPI Testing**
 
-Plateforme modulaire pour API testing & security audit. Piloté par Gemini 2.0 Flash. Interface web temps réel. Prêt pour enterprise.
+Plateforme modulaire pour API testing & security audit. Piloté par Gemini 3.0 Flash. Interface web temps réel. Prêt pour enterprise.
 
 ---
 

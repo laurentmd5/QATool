@@ -812,8 +812,18 @@ def run_openapi():
     spec_url  = request.args.get("spec_url", "").strip()
     test_mode = request.args.get("test_mode", "standard")
     enrich    = request.args.get("enrich", "false").lower() == "true"
-    auth_json = request.args.get("auth", "")
-    auth_config = json.loads(auth_json) if auth_json else None
+    
+    # ✅ FIX: Decode URL-encoded auth parameter, then parse JSON safely
+    from urllib.parse import unquote
+    auth_str = unquote(request.args.get("auth", "").strip())
+    
+    auth_config = None
+    if auth_str:
+        try:
+            auth_config = json.loads(auth_str)
+        except (json.JSONDecodeError, ValueError):
+            # Malformed JSON, ignore auth config
+            auth_config = None
 
     def generate():
         try:
@@ -898,6 +908,10 @@ def run_openapi():
             done_sent = False
 
             try:
+                # ✅ CRITICAL FIX: Créer executor AVANT les vérifications d'auth
+                # (sinon si pas d'auth routes, executor n'existe pas et crash!)
+                executor = TestExecutor(base_url, auth_config=auth_config)
+                
                 # ─ 3.5 PHASE D'AUTHENTIFICATION AUTOMATIQUE ADAPTATIVE ──────────
                 # Nouvelle implémentation : analyse profonde du modèle + retry intelligent
                 spec = parser._spec
@@ -907,8 +921,78 @@ def run_openapi():
 
                     has_auth_routes  = auth_routes.get('login') is not None
                     has_protected    = len(protected_routes) > 0
+                    
+                    # ✅ CRITICAL FIX: Si user fournit déjà un token, ne pas refaire un login!
+                    user_provided_token = auth_config and auth_config.get('token')
+                    user_provided_api_key = auth_config and auth_config.get('api_key')
 
-                    if has_auth_routes and has_protected:
+                    # ✅ FIX #3: Si user a fourni un JWT token ET API protégée → injecter directement (JWT stateless)
+                    if user_provided_token and has_protected:
+                        # Cas: JWT stateless (pas de route login) ou utilisateur veut utiliser son token
+                        yield sse_event({
+                            "type": "status",
+                            "message": "🔑 JWT token fourni par l'utilisateur → injection directe"
+                        })
+                        
+                        try:
+                            auth_scheme = parser.detect_auth_scheme(spec)
+                            injection_result = executor.inject_token(
+                                token=auth_config['token'],
+                                auth_scheme=auth_scheme
+                            )
+                            
+                            if injection_result['success']:
+                                yield sse_event({
+                                    "type": "status",
+                                    "message": f"✅ Token JWT injecté directement : {injection_result['location']}"
+                                })
+                            else:
+                                yield sse_event({
+                                    "type": "status",
+                                    "message": f"⚠️ Erreur injection token : {injection_result['message']}"
+                                })
+                        except Exception as e:
+                            executor.inject_token(auth_config['token'])
+                            yield sse_event({
+                                "type": "status",
+                                "message": f"ℹ️ Token JWT injecté (Bearer - fallback)"
+                            })
+                    
+                    # ✅ FIX #3: Si user a fourni une API Key ET API protégée → injecter directement
+                    elif user_provided_api_key and has_protected:
+                        # Cas: API Key fournie par l'utilisateur → injection directe
+                        yield sse_event({
+                            "type": "status",
+                            "message": "🔑 Clé API fournie par l'utilisateur → injection directe"
+                        })
+                        
+                        try:
+                            auth_scheme = parser.detect_auth_scheme(spec)
+                            injection_result = executor.inject_token(
+                                token=auth_config['api_key'],
+                                auth_scheme=auth_scheme
+                            )
+                            
+                            if injection_result['success']:
+                                yield sse_event({
+                                    "type": "status",
+                                    "message": f"✅ API Key injectée directement : {injection_result['location']}"
+                                })
+                            else:
+                                yield sse_event({
+                                    "type": "status",
+                                    "message": f"⚠️ Erreur injection clé : {injection_result['message']}"
+                                })
+                        except Exception as e:
+                            yield sse_event({
+                                "type": "status",
+                                "message": f"⚠️ Erreur injection API Key : {str(e)[:100]}"
+                            })
+                    
+                    elif has_auth_routes and has_protected and not user_provided_token and not user_provided_api_key:
+                        # Cas: API protégée, routes d'auth détectées, MAIS aucun token/clé fourni
+                        # → Faire un login automatique
+                        
                         yield sse_event({
                             "type": "status",
                             "message": "🔐 Routes d'authentification détectées"
@@ -922,15 +1006,34 @@ def run_openapi():
                             "message": f"🔍 Modèle détecté : {api_model['identifier_type'] or 'inconnu'} ({api_model['identifier_field'] or '?'})"
                         })
 
-                        # ── GÉNÉRATION INTELLIGENTE des credentials ─────────
-                        yield sse_event({
-                            "type": "status",
-                            "message": "🤖 Génération des credentials adaptés..."
-                        })
+                        # ── UTILISER les credentials fournis par l'utilisateur OU générer avec Gemini ─────────────
+                        # ✅ FIX #1: Détecter TOUS les types (basic, jwt, api_key, session)
+                        user_provided_credentials = (
+                            auth_config and 
+                            auth_config.get('type') in ('basic', 'jwt', 'api_key', 'session') and
+                            (
+                                auth_config.get('username') or 
+                                auth_config.get('token') or 
+                                auth_config.get('api_key') or 
+                                auth_config.get('login_url')
+                            )
+                        )
+                        
+                        if user_provided_credentials:
+                            yield sse_event({
+                                "type": "status",
+                                "message": f"✓ Utilisation des credentials fournis ({auth_config.get('type').upper()})"
+                            })
+                        else:
+                            yield sse_event({
+                                "type": "status",
+                                "message": "🤖 Génération des credentials adaptés avec Gemini..."
+                            })
 
                         agent = GeminiAgent(api_key) if api_key else GeminiAgent()
                         
-                        executor = TestExecutor(base_url, auth_config=auth_config)
+                        # ✅ Créer executor SANS auth_config (pas d'injection pour login/register)
+                        executor = TestExecutor(base_url, auth_config=None)
                         
                         auth_result = {
                             'success': False,
@@ -943,13 +1046,46 @@ def run_openapi():
                         }
                         
                         try:
+                            # ✅ FIX #4: Transformer les credentials au format attendu par run_auth_flow()
+                            # Si l'utilisateur fournit des credentials Basic Auth, les convertir
+                            credentials_for_flow = None
+                            
+                            if user_provided_credentials and auth_config.get('type') == 'basic':
+                                # Transformer Basic Auth: {'type': 'basic', 'username': '...', 'password': '...'}
+                                # vers le format attendu: {'login_body': {...}, 'register_body': {...}}
+                                username = auth_config.get('username', '')
+                                password = auth_config.get('password', '')
+                                
+                                # Utiliser le champ identifiant détecté
+                                id_field = api_model.get('identifier_field', 'email')
+                                
+                                credentials_for_flow = {
+                                    'login_body': {
+                                        id_field: username,
+                                        'password': password
+                                    },
+                                    'register_body': {
+                                        id_field: username,
+                                        'password': password
+                                    }
+                                }
+                                yield sse_event({
+                                    "type": "status",
+                                    "message": f"✓ Credentials Basic Auth transformés pour login ({id_field})"
+                                })
+                            elif user_provided_credentials:
+                                # Pour les autres types (jwt, api_key, session), continuer avec auth_config
+                                credentials_for_flow = auth_config
+                            
                             # Nouveau run_auth_flow avec retry intelligent
+                            # ✅ Si credentials fournis par l'utilisateur, les passer d'abord!
                             auth_result = executor.run_auth_flow(
                                 auth_routes=auth_routes,
                                 agent=agent,
                                 api_model=api_model,
                                 app_context=spec.get('info', {}).get('description', ''),
-                                max_attempts=3
+                                max_attempts=3,
+                                credentials=credentials_for_flow
                             )
                             
                             attempts = auth_result.get('attempts', 1)
@@ -1080,6 +1216,31 @@ def run_openapi():
                 # ─ 4. Exécution step par step ────────────────────────────────
                 # (executor est maintenant initialisé avec le token JWT injecté intelligemment)
                 # Token injection: Bearer, API Key, Basic, OAuth2, ou custom scheme adapté
+                
+                # ✅ CRITICAL: Si user fourni token et on a skippé run_auth_flow(), injecter maintenant
+                if user_provided_token and (not hasattr(executor, 'auth_config') or not executor.auth_config):
+                    try:
+                        auth_scheme = parser.detect_auth_scheme(spec)
+                        injection_result = executor.inject_token(
+                            token=auth_config['token'],
+                            auth_scheme=auth_scheme
+                        )
+                        if injection_result and injection_result.get('success'):
+                            yield sse_event({
+                                "type": "status",
+                                "message": f"🔑 Token utilisateur injecté direntemente"
+                            })
+                        else:
+                            yield sse_event({
+                                "type": "status",
+                                "message": f"ℹ️ Token injecté (fallback)"
+                            })
+                    except Exception as e:
+                        yield sse_event({
+                            "type": "warning",
+                            "message": f"⚠️ Injection token failed: {str(e)}"
+                        })
+                
                 for i, step_def in enumerate(steps):
                     try:
                         result_obj = executor._execute_step(step_def)
