@@ -516,9 +516,16 @@ class OpenAPIParser:
             # NOTE: Les path params restent sous forme '{id}' et sont résolus
             # au runtime par ContextStore dans TestExecutor._handle_request.
             
-            # Générer le body de requête si POST/PUT/PATCH
+            # Détecter les endpoints multipart (upload de fichier)
+            is_multipart = False
+            if ep["request_body"]:
+                ct = ep["request_body"].get("content_type", "")
+                if "multipart" in ct or "octet-stream" in ct:
+                    is_multipart = True
+            
+            # Générer le body de requête si POST/PUT/PATCH (sauf multipart)
             request_body_data = None
-            if method in ("POST", "PUT", "PATCH") and ep["request_body"]:
+            if method in ("POST", "PUT", "PATCH") and ep["request_body"] and not is_multipart:
                 schema = ep["request_body"].get("schema", {})
                 request_body_data = self._generate_test_data(schema)
             
@@ -549,6 +556,12 @@ class OpenAPIParser:
                 "expected_status": expected_status,
                 "requires_auth": bool(ep["security"]),
             }
+            
+            # Si endpoint multipart : marquer pour SKIP propre
+            if is_multipart:
+                step_request["skip_reason"] = "multipart_file_upload"
+                step_request["expected_status"] = 422  # On ne peut pas fournir un fichier
+                step_request["description"] += " [SKIP: file upload]"
             
             # Ajouter expected_type si applicable
             if expected_type == "array":
@@ -616,6 +629,9 @@ class OpenAPIParser:
         
         # ── Résumé du plan ──────────────────────────────────────────────────
         
+        # Réordonner les steps pour assurer l'ordonnancement correct
+        steps = self._sort_steps(steps)
+        
         return {
             "scenario_title": f"Tests API — {info['title']} v{info['version']} ({len(endpoints)} endpoints)",
             "description": f"Plan de test généré automatiquement depuis spec OpenAPI {info['spec_version']}",
@@ -651,6 +667,81 @@ class OpenAPIParser:
         
         # Par défaut
         return 201 if method in ("POST", "PUT") else 200
+    
+    def _sort_steps(self, steps: list) -> list:
+        """
+        Réordonne les steps en respectant les dépendances de ressources.
+        
+        Règle : au sein d'une même ressource (même préfixe de path),
+        toujours dans cet ordre :
+          1. GET sans path param  (lecture liste)
+          2. POST sans path param (création — génère un ID dans le contexte)
+          3. GET avec path param  (lecture d'un item créé)
+          4. PUT/PATCH avec path param (modification)
+          5. DELETE avec path param (suppression — en dernier !)
+        
+        Entre ressources différentes : conserver l'ordre original de la spec
+        pour respecter les dépendances implicites documentées par l'auteur.
+        
+        Args:
+            steps: Liste des steps générées
+            
+        Returns:
+            Liste des steps réordonnée
+        """
+        METHOD_PRIORITY = {
+            'GET_REQUEST': 0,
+            'POST_REQUEST': 1,
+            'PUT_REQUEST': 2,
+            'PATCH_REQUEST': 2,
+            'DELETE_REQUEST': 10,  # Toujours en dernier
+        }
+
+        def resource_base(endpoint: str) -> str:
+            """Extrait le préfixe de ressource d'un endpoint.
+            /api/v1/users/{user_id} → /api/v1/users
+            /api/v1/users/commercials → /api/v1/users
+            /api/v1/users → /api/v1/users
+            """
+            parts = endpoint.rstrip('/').split('/')
+            base_parts = []
+            for part in parts:
+                if part.startswith('{') and part.endswith('}'):
+                    break  # Arrêter au premier path param
+                base_parts.append(part)
+            return '/'.join(base_parts)
+
+        def step_sort_key(indexed_step):
+            original_index, step = indexed_step
+            action = step.get('action', '')
+            endpoint = step.get('endpoint', '')
+            has_path_param = '{' in endpoint
+            method_order = METHOD_PRIORITY.get(action, 5)
+            # Pénalité pour les path params (item spécifique après liste)
+            param_penalty = 1 if has_path_param else 0
+            # Clé : (ordre méthode + pénalité param, index original)
+            return (method_order + param_penalty, original_index)
+
+        # Grouper par ressource de base
+        from collections import defaultdict
+        resource_groups = defaultdict(list)
+        resource_order = []  # Préserver l'ordre des groupes
+
+        for i, step in enumerate(steps):
+            endpoint = step.get('endpoint', '')
+            base = resource_base(endpoint)
+            if base not in resource_groups:
+                resource_order.append(base)
+            resource_groups[base].append((i, step))
+
+        # Trier chaque groupe indépendamment
+        sorted_steps = []
+        for base in resource_order:
+            group = resource_groups[base]
+            group.sort(key=step_sort_key)
+            sorted_steps.extend([step for _, step in group])
+
+        return sorted_steps
     
     def _generate_test_data(self, schema: Dict[str, Any], max_depth: int = 5) -> Any:
         """
@@ -705,6 +796,11 @@ class OpenAPIParser:
             return [self._generate_test_data(items_schema, max_depth - 1)]
         
         elif schema_type == "string":
+            # Enum : prendre la première valeur valide
+            enum_values = schema.get("enum")
+            if enum_values and len(enum_values) > 0:
+                return enum_values[0]
+            
             # Format-specific
             fmt = schema.get("format", "")
             if fmt == "email":
@@ -723,7 +819,11 @@ class OpenAPIParser:
                 return "x" * max(3, min_len)
         
         elif schema_type == "integer":
-            return schema.get("minimum", 1)
+            # FK awareness généraliste : retourner minimum ou 1
+            # La vraie résolution se fait au runtime via ContextStore.resolve()
+            # et _resolve_body_fk() dans TestExecutor
+            minimum = schema.get("minimum", 1)
+            return minimum if minimum and minimum > 0 else 1
         
         elif schema_type == "number":
             return float(schema.get("minimum", 1.0))

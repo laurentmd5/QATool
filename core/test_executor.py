@@ -51,73 +51,154 @@ class ContextStore:
         self._store: dict = {}
 
     def capture_from_response(self, response_json, endpoint: str, method: str) -> None:
-        if not isinstance(response_json, dict):
+        if not isinstance(response_json, (dict, list)):
             return
 
         param_name = self._endpoint_to_param_name(endpoint)
         id_keys = ['id', 'uuid', 'slug', f'{param_name}', 'pk']
 
-        for key in id_keys:
-            if key in response_json and response_json.get(key) is not None:
-                value = response_json.get(key)
-                if param_name:
-                    self._store[param_name] = value
-                self._store[key] = value
-                break
-
-        data = response_json.get('data') or response_json.get('result')
-        if isinstance(data, dict):
+        # Capture depuis un objet dict (comportement existant)
+        if isinstance(response_json, dict):
             for key in id_keys:
-                if key in data and data.get(key) is not None:
-                    value = data.get(key)
+                if key in response_json and response_json.get(key) is not None:
+                    value = response_json.get(key)
                     if param_name:
                         self._store[param_name] = value
                     self._store[key] = value
                     break
 
+            data = response_json.get('data') or response_json.get('result')
+            if isinstance(data, dict):
+                for key in id_keys:
+                    if key in data and data.get(key) is not None:
+                        value = data.get(key)
+                        if param_name:
+                            self._store[param_name] = value
+                        self._store[key] = value
+                        break
+        
+        # ✅ NOUVEAU : Capture depuis un tableau (liste d'objets)
+        # Ex: GET /api/v1/users/commercials → [{id: 2, ...}, ...]
+        # Capturer le premier élément pour résoudre les {commercial_id} futurs
+        elif isinstance(response_json, list) and len(response_json) > 0:
+            first_item = response_json[0]
+            if isinstance(first_item, dict):
+                for key in id_keys:
+                    if key in first_item and first_item.get(key) is not None:
+                        value = first_item.get(key)
+                        if param_name:
+                            self._store[param_name] = value
+                        self._store[key] = value
+                        break
+
     def _endpoint_to_param_name(self, endpoint: str) -> str:
+        """
+        Déduit le nom du paramètre d'ID depuis le path de l'endpoint.
+        
+        Généraliste : analyse le path sans carte hardcodée.
+        Fonctionne avec n'importe quelle API REST.
+        
+        Exemples :
+          /api/v1/users          → user_id
+          /api/v1/orders         → order_id
+          /api/v1/products       → product_id
+          /api/v1/invoice-items  → invoice_item_id
+          /api/v1/auth/sessions  → session_id
+          /                      → id
+        
+        Règle : prendre le dernier segment non-paramètre, singulariser,
+        ajouter _id. Gérer les tirets et underscores.
+        """
         path = endpoint.rstrip('/').lower()
-
-        ENDPOINT_MAP = {
-            'orders': 'order_id',
-            'conversations': 'conversation_id',
-            'conv': 'conversation_id',
-            'messages': 'message_id',
-            'market': 'listing_id',
-            'listings': 'listing_id',
-            'notifications': 'notification_id',
-            'ratings': 'rating_id',
-            'users': 'user_id',
-            'wallet': 'wallet_id',
-            'transactions': 'transaction_id',
-            'escrow': 'escrow_id',
-        }
-
-        segments = [s for s in path.split('/') if s and not s.startswith('{')]
-        if segments:
-            last_segment = segments[-1]
-            for key, param in ENDPOINT_MAP.items():
-                if key in last_segment:
-                    return param
-            return f"{last_segment.rstrip('s')}_id"
-
-        return 'id'
+        
+        # Ignorer les query params si présents
+        path = path.split('?')[0]
+        
+        # Prendre les segments non-vides et non-paramètres
+        segments = [
+            s for s in path.split('/')
+            if s and not s.startswith('{') and not s.endswith('}')
+        ]
+        
+        if not segments:
+            return 'id'
+        
+        # Prendre le dernier segment significatif
+        last = segments[-1]
+        
+        # Normaliser : remplacer tirets par underscores
+        last = last.replace('-', '_')
+        
+        # Singulariser de façon généraliste
+        # Règles simples couvrant 95% des cas REST
+        if last.endswith('ies'):
+            # categories → category, communities → community
+            singular = last[:-3] + 'y'
+        elif last.endswith('ses') or last.endswith('xes') or last.endswith('zes'):
+            # addresses → address, boxes → box
+            singular = last[:-2]
+        elif last.endswith('s') and len(last) > 3:
+            # users → user, orders → order, products → product
+            # Éviter de couper des mots qui finissent naturellement par 's' (status, address...)
+            singular = last[:-1]
+        else:
+            singular = last
+        
+        return f"{singular}_id"
 
     def resolve(self, endpoint: str) -> str:
+        """
+        Résout les path params depuis le contexte capturé.
+        Stratégie de fallback intelligente et généraliste.
+        
+        Exemple : {author_id} → cherche d'abord 'author_id',
+                  puis 'author', puis 'id', puis première valeur numérique du store
+        """
         import re
 
         def replace_param(match):
-            param = match.group(1)
-            candidates = [
-                param,
-                param.replace('_id', ''),
-                param + '_id',
-                'conversation_id' if 'conv' in param else None,
-                'listing_id' if 'listing' in param else None,
-            ]
-            for candidate in candidates:
-                if candidate and candidate in self._store:
-                    return str(self._store[candidate])
+            param = match.group(1)  # ex: "commercial_id", "user_id", "order_id"
+            param_lower = param.lower()
+            
+            # Stratégie 1 : correspondance exacte
+            if param in self._store:
+                return str(self._store[param])
+            
+            # Stratégie 2 : correspondance case-insensitive
+            for key in self._store:
+                if key.lower() == param_lower:
+                    return str(self._store[key])
+            
+            # Stratégie 3 : correspondance sans _id
+            param_without_id = param_lower.replace('_id', '').replace('id', '')
+            if param_without_id:
+                for key, value in self._store.items():
+                    key_base = key.lower().replace('_id', '').replace('id', '')
+                    if key_base == param_without_id:
+                        return str(value)
+            
+            # Stratégie 4 : correspondance partielle (mot contenu dans les deux)
+            if param_without_id:
+                for key, value in self._store.items():
+                    key_base = key.lower().replace('_id', '').replace('id', '')
+                    if (key_base and param_without_id and 
+                        (key_base in param_without_id or param_without_id in key_base)):
+                        return str(value)
+            
+            # Stratégie 5 : si le store a une clé générique 'id', l'utiliser
+            if 'id' in self._store:
+                return str(self._store['id'])
+            
+            # Stratégie 6 : prendre la première valeur numérique positive du store
+            for key, value in self._store.items():
+                try:
+                    int_val = int(str(value))
+                    if int_val > 0:
+                        return str(int_val)
+                except (ValueError, TypeError):
+                    continue
+            
+            # Fallback ultime : '1'
             return '1'
 
         return re.sub(r'\{(\w+)\}', replace_param, endpoint)
@@ -191,6 +272,42 @@ class TestExecutor:
         if endpoint.startswith("http"):
             return endpoint
         return urljoin(self.base_url + "/", endpoint.lstrip("/"))
+
+    def _resolve_body_fk(self, body: dict) -> dict:
+        """
+        Résout les champs FK dans un body JSON depuis le contexte capturé.
+        Généraliste : tout champ dont le nom finit par '_id' ou est 'id'
+        est candidat à la résolution depuis le ContextStore.
+        
+        Ex: {"commercial_id": 1, "client_id": 1} 
+        → {"commercial_id": 2, "client_id": 5}  (si capturés)
+        """
+        if not isinstance(body, dict):
+            return body
+        
+        resolved = dict(body)
+        for field_name, field_value in body.items():
+            field_lower = field_name.lower()
+            # Candidat FK : champ entier dont le nom finit par _id ou est 'id'
+            if isinstance(field_value, int) and (
+                field_lower.endswith('_id') or 
+                field_lower == 'id' or
+                field_lower.endswith('id')
+            ):
+                # Chercher dans le contexte
+                context_value = self.context.get(field_name)
+                if context_value is None:
+                    # Essayer sans _id
+                    base = field_lower.replace('_id', '')
+                    context_value = self.context.get(base) or self.context.get(f"{base}_id")
+                
+                if context_value is not None:
+                    try:
+                        resolved[field_name] = int(context_value)
+                    except (ValueError, TypeError):
+                        pass  # Garder la valeur originale
+        
+        return resolved
 
     def _make_request(self, method: str, endpoint: str, data: dict = None, 
                       headers: dict = None, follow_redirects: bool = True,
@@ -346,13 +463,24 @@ class TestExecutor:
         resolved_endpoint = self.context.resolve(endpoint)
         data = step.get("body") or step.get("data")  # Support both 'body' et 'data'
         form_data = step.get("form_data", False)  # ✅ Support form-urlencoded for OAuth2
+        
+        # Résoudre les champs FK dans le body depuis le contexte capturé
+        if isinstance(data, dict):
+            data = self._resolve_body_fk(data)
+        
+        # Skip propre pour les endpoints d'upload de fichier
+        if step.get("skip_reason") == "multipart_file_upload":
+            result.status = "SKIP"
+            result.message = f"Skip: endpoint d'upload fichier (multipart) — non testable automatiquement"
+            result.response_status = None
+            return
 
         resp = self._make_request(method, resolved_endpoint, data=data, form_data=form_data)
         self._last_response = resp
         self._try_parse_json(resp)
 
-        # Capture du contexte pour les requêtes mutantes
-        if method in ("POST", "PUT", "PATCH") and resp.status_code in (200, 201):
+        # Capture du contexte — étendre aux GET lists également
+        if resp.status_code in (200, 201):
             try:
                 self.context.capture_from_response(self._last_json, endpoint, method)
             except Exception:
