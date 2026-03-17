@@ -1,0 +1,274 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.3, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe
+cachedir: .pytest_cache
+rootdir: c:\Users\Lenovo\OneDrive\Documents\QATool
+plugins: cov-7.0.0, flask-1.3.0
+collecting ... collected 26 items
+
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_detect_bearer_token ✅ Bearer detection: HTTP Bearer token (JWT or similar)
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_detect_api_key_header ✅ API Key (header) detection: API Key in header: X-API-Key
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_detect_api_key_query ✅ API Key (query) detection: API Key in query: api_key
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_detect_basic_auth ✅ Basic Auth detection: HTTP Basic authentication
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_detect_oauth2 ✅ OAuth2 detection: OAuth 2.0 with Bearer token
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_detect_custom_http_scheme ✅ Custom HTTP scheme detection: Custom HTTP scheme: token
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_detect_openid_connect ✅ OpenID Connect detection: OpenID Connect with Bearer token
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_detect_pattern_matching ✅ Pattern matching detection: Bearer token detected from scheme name
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_no_auth_detected ✅ No auth detected: Not detected
+PASSED
+tests/test_jwt_injection_fix.py::TestDetectAuthScheme::test_swagger_2_api_key_detection ✅ Swagger 2.0 API Key detection: API Key in header: X-Token
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_inject_bearer_token ✅ Bearer token injection: Injected bearer token into Authorization: eyJhbGciOiJIUzI1NiIs...
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_inject_api_key_header ✅ API Key (header) injection: Injected API Key into header: X-API-Key
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_inject_basic_auth ✅ Basic Auth injection: Injected Basic authentication
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_inject_custom_scheme ✅ Custom scheme injection: Injected custom token into Authorization: xyz789
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_inject_oauth2_token ✅ OAuth2 token injection: Injected oauth2 token into Authorization: access_token_xyz
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_injection_with_none_scheme ✅ Fallback injection (Bearer): Injected bearer token into Authorization: fallback_token
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_injection_empty_token ✅ Empty token rejection: Token is empty
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_injection_updates_session_headers ✅ Session headers sync: OK
+PASSED
+tests/test_jwt_injection_fix.py::TestInjectToken::test_injection_token_preview ✅ Token preview in message: OK
+PASSED
+tests/test_jwt_injection_fix.py::TestIntegrationAuthSchemeAndInjection::test_full_flow_bearer ✅ Full flow (Bearer): Detected → Injected
+PASSED
+tests/test_jwt_injection_fix.py::TestIntegrationAuthSchemeAndInjection::test_full_flow_api_key ✅ Full flow (API Key): Detected → Injected
+PASSED
+tests/test_jwt_injection_fix.py::TestIntegrationAuthSchemeAndInjection::test_fallback_on_detection_error ✅ Fallback on detection error: OK
+PASSED
+tests/test_jwt_injection_fix.py::TestRobustness::test_malformed_auth_scheme ✅ Malformed scheme handling: OK
+PASSED
+tests/test_jwt_injection_fix.py::TestRobustness::test_injection_exception_handling ✅ Exception handling in injection: OK
+PASSED
+tests/test_jwt_injection_fix.py::TestRobustness::test_very_long_token ✅ Very long token handling: OK
+PASSED
+tests/test_jwt_injection_fix.py::TestRobustness::test_special_characters_in_token ✅ Special characters in token: OK
+PASSED
+
+============================== warnings summary ===============================
+core\test_executor.py:156
+  c:\Users\Lenovo\OneDrive\Documents\QATool\core\test_executor.py:156: PytestCollectionWarning: cannot collect test class 'TestExecutor' because it has a __init__ constructor (from: tests/test_jwt_injection_fix.py)
+    class TestExecutor:
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 26 passed, 1 warning in 0.57s ========================
+============================= test session starts =============================
+platform win32 -- Python 3.13.3, pytest-9.0.2, pluggy-1.6.0 -- C:\Users\Lenovo\AppData\Local\Programs\Python\Python313\python.exe
+cachedir: .pytest_cache
+rootdir: c:\Users\Lenovo\OneDrive\Documents\QATool
+plugins: cov-7.0.0, flask-1.3.0
+collecting ... collected 7 items
+
+tests/test_openapi_workflow_complete.py::TestPhoneBasedAPIWorkflow::test_complete_workflow_phone_based 
+================================================================================
+🧪 TEST: Complete Workflow — Phone-based API (KoCo style)
+================================================================================
+
+1️⃣  Charger la spec OpenAPI
+   ✅ Spec chargée
+
+2️⃣  Détecter les routes d'authentification
+   ✅ Register: /v1/auth/register
+   ✅ Login: /v1/auth/login
+
+3️⃣  Détecter les routes protégées
+   ✅ 2 routes protégées détectées
+      - GET /v1/profile
+      - GET /v1/accounts
+
+4️⃣  Analyser le modèle de données
+   ✅ Type identifiant: phone
+   ✅ Champ identifiant: phone
+   ✅ Token field: jwt_token
+
+5️⃣  Détecter le schéma d'authentification
+   ✅ Type: bearer
+   ✅ Location: header
+   ✅ Header: Authorization
+   ✅ Prefix: Bearer
+
+6️⃣  Générer les credentials adaptés
+   ✅ Credentials générés
+   ✅ Phone: +225077036371
+   ✅ Password: Ekeng...
+
+7️⃣  Exécuter le flux d'authentification (mock)
+   ✅ Auth réussie
+   ✅ Token obtenu: eyJhbGciOiJIUzI1NiIsInR5cCI6Ik...
+
+8️⃣  Injecter le token dans executor
+   ✅ Token injecté
+   ✅ Method: bearer
+   ✅ Location: header:Authorization
+
+9️⃣  Vérifier que les routes protégées ont maintenant le token
+   ✅ Headers construits avec token
+   ✅ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR...
+
+✅ WORKFLOW COMPLET: SUCCÈS!
+
+PASSED
+tests/test_openapi_workflow_complete.py::TestPhoneBasedAPIWorkflow::test_phone_api_retry_on_invalid_credentials 
+================================================================================
+🧪 TEST: Phone API — Credentials & Token Injection
+================================================================================
+   ✅ Attempt 1 - Phone identique entre register et login
+      Phone: +225077036371
+   ✅ Attempt 2 - Phone différent (pour retry)
+      Phone: +221077036372
+   ✅ Token injecté avec succès
+      Method: bearer
+   ✅ Authorization header construit correctement
+      Header: Bearer test_token_phone_api
+
+✅ PHONE API WORKFLOW: OK!
+
+PASSED
+tests/test_openapi_workflow_complete.py::TestEmailBasedAPIWorkflow::test_complete_workflow_email_based 
+================================================================================
+🧪 TEST: Complete Workflow — Email-based API
+================================================================================
+   ✅ Identifier type: email
+   ✅ Auth scheme: bearer
+   ✅ Email generated: ekengue_test_7036371@testmail.dev
+   ✅ Token injected successfully
+
+✅ EMAIL-BASED WORKFLOW: OK!
+
+PASSED
+tests/test_openapi_workflow_complete.py::TestAPIKeyWorkflow::test_api_key_detection_and_injection 
+================================================================================
+🧪 TEST: API Key Detection & Injection
+================================================================================
+   ✅ Type: api_key
+   ✅ Location: header
+   ✅ Header: X-API-Key
+   ✅ API Key injected: X-API-Key
+
+✅ API KEY WORKFLOW: OK!
+
+PASSED
+tests/test_openapi_workflow_complete.py::TestMultipleAPIsCompatibility::test_generic_workflow_multiple_apis 
+================================================================================
+🧪 TEST: Generic Workflow — Multiple APIs
+================================================================================
+
+   Processing: Phone-based (KoCo)
+      ✅ Auth detected: /v1/auth/login
+      ✅ Auth scheme: bearer
+      ✅ Token injected: bearer
+
+   Processing: Email-based (Standard)
+      ✅ Auth detected: /api/auth/login
+      ✅ Auth scheme: bearer
+      ✅ Token injected: bearer
+
+   Processing: API Key (Header)
+      ✅ Auth scheme: api_key
+      ✅ Token injected: api_key
+
+✅ MULTI-API COMPATIBILITY: SUCCESS!
+
+PASSED
+tests/test_openapi_workflow_complete.py::TestErrorHandling::test_missing_securityschemes 
+================================================================================
+🧪 TEST: Error Handling — Missing securitySchemes
+================================================================================
+   ✅ No crash, returns 'none'
+   ✅ Injection fallback works
+
+✅ ERROR HANDLING: OK!
+
+PASSED
+tests/test_openapi_workflow_complete.py::TestErrorHandling::test_malformed_spec 
+================================================================================
+🧪 TEST: Error Handling — Malformed Spec
+================================================================================
+   ✅ No crash on malformed spec
+PASSED
+
+============================== warnings summary ===============================
+core\test_executor.py:156
+  c:\Users\Lenovo\OneDrive\Documents\QATool\core\test_executor.py:156: PytestCollectionWarning: cannot collect test class 'TestExecutor' because it has a __init__ constructor (from: tests/test_openapi_workflow_complete.py)
+    class TestExecutor:
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 7 passed, 1 warning in 0.57s =========================
+
+================================================================================
+🧪 TESTS UNITAIRES — JWT Injection Intelligente
+================================================================================
+
+Fichier: test_jwt_injection_fix.py
+
+Classes testées:
+  ✓ TestDetectAuthScheme (9 tests)
+    - Bearer Token, API Key (header/query), Basic Auth
+    - OAuth2, Custom schemes, OpenID Connect
+    - Pattern matching, no auth
+
+  ✓ TestInjectToken (9 tests)
+    - Injection Bearer, API Key, Basic, Custom, OAuth2
+    - Session headers sync, token preview
+
+  ✓ TestIntegrationAuthSchemeAndInjection (3 tests)
+    - Full flow: detect + inject
+    - Fallback on detection error
+
+  ✓ TestRobustness (4 tests)
+    - Malformed schemes, exceptions
+    - Very long tokens, special characters
+
+
+✅ TESTS UNITAIRES: SUCCESS
+
+================================================================================
+🧪 TESTS DE WORKFLOW COMPLET — OpenAPI Mode
+================================================================================
+
+Fichier: test_openapi_workflow_complete.py
+
+Classes testées:
+  ✓ TestPhoneBasedAPIWorkflow (2 tests)
+    - Complete workflow avec phone-based API (KoCo)
+    - Retry on invalid credentials (401)
+
+  ✓ TestEmailBasedAPIWorkflow (1 test)
+    - Complete workflow avec email-based API
+
+  ✓ TestAPIKeyWorkflow (1 test)
+    - Detection et injection d'API Key
+
+  ✓ TestMultipleAPIsCompatibility (1 test)
+    - Même code compatible avec 3 APIs différentes
+
+  ✓ TestErrorHandling (2 tests)
+    - Missing securitySchemes
+    - Malformed spec
+
+
+✅ TESTS DE WORKFLOW: SUCCESS
+
+================================================================================
+🧪 RÉSUMÉ FINAL
+================================================================================
+
+✅ PASS     | Tests Unitaires
+✅ PASS     | Tests Workflow
+
+Total: 2/2 catégories réussies
+
+🎉 TOUS LES TESTS: SUCCESS!

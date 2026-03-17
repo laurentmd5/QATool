@@ -66,6 +66,89 @@ def get_auth_config() -> Optional[dict]:
         return None
 
 
+AUTH_KEYWORDS = [
+    "login", "signin", "sign-in", "auth", "token",
+    "authenticate", "session", "oauth", "jwt", "access"
+]
+
+def detect_login_step(steps: list) -> dict | None:
+    """
+    Détecte le step de login parmi les steps OpenAPI générés.
+    Priorité : POST > GET, correspondance exacte > partielle.
+    """
+    candidates = []
+    for step in steps:
+        endpoint = (step.get("endpoint", "") or "").lower()
+        action = step.get("action", "")
+        method = action.replace("_REQUEST", "").upper()
+
+        score = 0
+        for kw in AUTH_KEYWORDS:
+            if kw in endpoint:
+                if endpoint.endswith(kw) or endpoint.endswith(f"/{kw}"):
+                    score += 2
+                else:
+                    score += 1
+
+        if score > 0:
+            candidates.append((score + (1 if method == "POST" else 0), step, method))
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    _, best_step, best_method = candidates[0]
+    return {
+        "method": best_method,
+        "path": best_step.get("endpoint"),
+        "step": best_step
+    }
+
+
+def build_credentials_from_auth_config(login_step: dict, auth_config: dict) -> dict:
+    """
+    Construit le body de login de façon généraliste à partir d'un step et d'auth_config.
+    """
+    username_val = auth_config.get("username", "") or auth_config.get("email", "")
+    password_val = auth_config.get("password", "")
+
+    existing_body = login_step.get("body") or login_step.get("data") or {}
+
+    PASSWORD_FIELD_HINTS = ["password", "passwd", "pass", "secret", "pwd", "mot_de_passe"]
+    USERNAME_FIELD_HINTS = ["email", "username", "user", "login", "identifiant", "phone", "mobile", "account", "user_name", "user_email"]
+
+    if isinstance(existing_body, dict) and existing_body:
+        login_body = dict(existing_body)
+
+        for field in existing_body:
+            fld = field.lower()
+            if any(h in fld for h in PASSWORD_FIELD_HINTS):
+                login_body[field] = password_val
+            elif any(h in fld for h in USERNAME_FIELD_HINTS):
+                login_body[field] = username_val
+
+        if not any(u in f.lower() for f in login_body.keys() for u in USERNAME_FIELD_HINTS):
+            # fallback: set likely fields
+            login_body.setdefault('username', username_val)
+            login_body.setdefault('email', username_val)
+        if not any(p in f.lower() for f in login_body.keys() for p in PASSWORD_FIELD_HINTS):
+            login_body.setdefault('password', password_val)
+
+        return {'login_body': login_body}
+
+    common_formats = [
+        {'email': username_val, 'password': password_val},
+        {'username': username_val, 'password': password_val},
+        {'login': username_val, 'password': password_val},
+        {'user': username_val, 'pass': password_val},
+        {'identifier': username_val, 'password': password_val}
+    ]
+
+    if '@' in str(username_val):
+        return {'login_body': common_formats[0]}
+    return {'login_body': common_formats[1]}
+
+
 @app.route("/")
 def index():
     return send_from_directory(STATIC_DIR, "index.html")
@@ -922,12 +1005,114 @@ def run_openapi():
                     has_auth_routes  = auth_routes.get('login') is not None
                     has_protected    = len(protected_routes) > 0
                     
-                    # ✅ CRITICAL FIX: Si user fournit déjà un token, ne pas refaire un login!
+                    # ✅ CRITICAL FIX: Si user fournit déjà un token ou Basic Auth, ne pas refaire un login!
                     user_provided_token = auth_config and auth_config.get('token')
                     user_provided_api_key = auth_config and auth_config.get('api_key')
+                    user_provided_basic = auth_config and auth_config.get('type') == 'basic'
 
-                    # ✅ FIX #3: Si user a fourni un JWT token ET API protégée → injecter directement (JWT stateless)
-                    if user_provided_token and has_protected:
+                    # ✅ BASIC AUTH: injector directement le header Basic pour tout le plan
+                    if user_provided_basic and has_protected:
+                        yield sse_event({
+                            "type": "status",
+                            "message": "🔐 Auth Basic fournie par l'utilisateur → échange en JWT"
+                        })
+                        executor = TestExecutor(base_url)
+                        
+                        # ✅ CRITICAL FIX: Convertir les credentials Basic Auth en credentials de login
+                        # Pour une API OAuth2, il faut login avec username+password pour obtenir le JWT
+                        api_model = parser.analyze_api_model(spec)
+                        _username_val = auth_config.get('username') or auth_config.get('email') or ''
+                        _id_field = (
+                            api_model.get('identifier_field')
+                            or ('email' if '@' in _username_val else 'username')
+                        )
+                        _password_field = api_model.get('password_field', 'password')
+
+                        credentials_for_flow = {
+                            'login_body': {
+                                _id_field: _username_val,
+                                _password_field: auth_config.get('password') or ''
+                            }
+                        }
+                        yield sse_event({
+                            "type": "status",
+                            "message": f"✓ Credentials construits : champ identifiant = '{_id_field}'"
+                        })
+                        
+                        # Exclure les routes d'auth du plan (login/register will be tested during run_auth_flow)
+                        auth_endpoints = set()
+                        if auth_routes.get('register'):
+                            auth_endpoints.add(auth_routes['register']['path'].lower())
+                        if auth_routes.get('login'):
+                            auth_endpoints.add(auth_routes['login']['path'].lower())
+                        if auth_routes.get('refresh'):
+                            auth_endpoints.add(auth_routes['refresh']['path'].lower())
+
+                        filtered_steps = []
+                        for step_def in steps:
+                            endpoint = step_def.get('endpoint', '').lower()
+                            is_auth_route = any(
+                                endpoint.startswith(auth_ep) or endpoint == auth_ep
+                                for auth_ep in auth_endpoints
+                            )
+                            if not is_auth_route:
+                                filtered_steps.append(step_def)
+                        steps = filtered_steps
+                        
+                        # ✅ Exécuter le login pour obtenir le JWT Bearer token
+                        try:
+                            agent = GeminiAgent(api_key) if api_key else None
+                            api_model = parser.analyze_api_model(spec)
+                            
+                            auth_result = executor.run_auth_flow(
+                                auth_routes=auth_routes,
+                                agent=agent,
+                                api_model=api_model,
+                                app_context=spec.get('info', {}).get('description', ''),
+                                max_attempts=3,
+                                credentials=credentials_for_flow
+                            )
+                            
+                            if auth_result['success']:
+                                # Streamer les résultats du login
+                                if auth_result.get('login_result'):
+                                    login = auth_result['login_result']
+                                    login_status = login.get('response_status', '?')
+                                    yield sse_event({
+                                        "type": "auth_step",
+                                        "result": {
+                                            'step': 'login',
+                                            'status': 'PASS',
+                                            'message': f"POST {auth_routes['login']['path']} → {login_status}",
+                                            'status_code': login_status
+                                        }
+                                    })
+                                
+                                yield sse_event({
+                                    "type": "auth_success",
+                                    "message": f"✅ JWT obtenu → injecté comme Bearer"
+                                })
+                                try:
+                                    auth_scheme = parser.detect_auth_scheme(spec)
+                                    injection_result = executor.inject_token(
+                                        token=auth_result['token'],
+                                        auth_scheme=auth_scheme
+                                    )
+                                    yield sse_event({
+                                        "type": "status",
+                                        "message": f"🔑 {injection_result['message']}"
+                                    })
+                                except Exception as inject_err:
+                                    # _inject_bearer_token() déjà appelé par _try_auth_once() — fallback OK
+                                    pass
+                        except Exception as auth_err:
+                            yield sse_event({
+                                "type": "auth_warning",
+                                "message": f"⚠️ Erreur lors du login : {str(auth_err)[:100]}"
+                            })
+
+                    # ✅ FIX #3: Si user a fourni un JWT token ET API protégée → injection directe (JWT stateless)
+                    elif user_provided_token and has_protected:
                         # Cas: JWT stateless (pas de route login) ou utilisateur veut utiliser son token
                         yield sse_event({
                             "type": "status",
@@ -991,8 +1176,8 @@ def run_openapi():
                     
                     elif has_auth_routes and has_protected and not user_provided_token and not user_provided_api_key:
                         # Cas: API protégée, routes d'auth détectées, MAIS aucun token/clé fourni
-                        # → Faire un login automatique
-                        
+                        # → Faire un login automatique ou fallback generic
+
                         yield sse_event({
                             "type": "status",
                             "message": "🔐 Routes d'authentification détectées"
@@ -1000,21 +1185,49 @@ def run_openapi():
 
                         # ── ANALYSE PROFONDE du modèle de l'API ─────────────
                         api_model = parser.analyze_api_model(spec)
-                        
+
                         yield sse_event({
                             "type": "status",
                             "message": f"🔍 Modèle détecté : {api_model['identifier_type'] or 'inconnu'} ({api_model['identifier_field'] or '?'})"
                         })
 
-                        # ── UTILISER les credentials fournis par l'utilisateur OU générer avec Gemini ─────────────
+                        # Si login route non détectée, essayer via steps heuristiques
+                        if not auth_routes.get('login'):
+                            login_guess = detect_login_step(steps)
+                            if login_guess:
+                                auth_routes['login'] = {
+                                    'path': login_guess['path'],
+                                    'method': login_guess['method'],
+                                    'schema': {}
+                                }
+                                yield sse_event({
+                                    'type': 'status',
+                                    'message': f"🔑 Login détecté dynamiquement: {login_guess['path']} ({login_guess['method']})"
+                                })
+
                         # ✅ FIX #1: Détecter TOUS les types (basic, jwt, api_key, session)
+                        user_credentials = {}
+                        if auth_config:
+                            # Supporter différents formats de config (flat + nested)
+                            if isinstance(auth_config.get('credentials'), dict):
+                                user_credentials = auth_config.get('credentials', {})
+                            else:
+                                user_credentials = {
+                                    'username': auth_config.get('username'),
+                                    'email': auth_config.get('email'),
+                                    'password': auth_config.get('password'),
+                                    'token': auth_config.get('token'),
+                                    'api_key': auth_config.get('api_key')
+                                }
+
                         user_provided_credentials = (
-                            auth_config and 
+                            auth_config and
                             auth_config.get('type') in ('basic', 'jwt', 'api_key', 'session') and
-                            (
-                                auth_config.get('username') or 
-                                auth_config.get('token') or 
-                                auth_config.get('api_key') or 
+                            bool(
+                                user_credentials.get('username') or
+                                user_credentials.get('email') or
+                                user_credentials.get('token') or
+                                user_credentials.get('api_key') or
                                 auth_config.get('login_url')
                             )
                         )
@@ -1052,13 +1265,13 @@ def run_openapi():
                             
                             if user_provided_credentials and auth_config.get('type') == 'basic':
                                 # Transformer Basic Auth: {'type': 'basic', 'username': '...', 'password': '...'}
-                                # vers le format attendu: {'login_body': {...}, 'register_body': {...}}
-                                username = auth_config.get('username', '')
-                                password = auth_config.get('password', '')
-                                
+                                # ou {'type': 'basic', 'credentials': {...}}
+                                username = user_credentials.get('username') or user_credentials.get('email') or ''
+                                password = user_credentials.get('password') or ''
+
                                 # Utiliser le champ identifiant détecté
                                 id_field = api_model.get('identifier_field', 'email')
-                                
+
                                 credentials_for_flow = {
                                     'login_body': {
                                         id_field: username,

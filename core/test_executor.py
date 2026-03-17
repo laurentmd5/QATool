@@ -6,7 +6,7 @@ Exécuteur de tests HTTP - interprète et exécute les étapes de test généré
 import time
 import requests
 import statistics
-from typing import Optional, Callable
+from typing import Optional, Callable, Tuple
 from urllib.parse import urljoin
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -171,11 +171,12 @@ class TestExecutor:
         self.context = ContextStore()
         
         # Auth support
-        self._auth_manager: Optional[AuthManager] = None
+        self._auth_manager: Optional["AuthManager"] = None
         self._auth_report: Optional[dict] = None
         
         # Dynamic headers for JWT injection
         self._default_headers: dict = {}
+        self._query_auth_params: dict = {}  # Pour les tokens passés en query param
         
         if auth_config and AuthManager:
             try:
@@ -192,7 +193,8 @@ class TestExecutor:
         return urljoin(self.base_url + "/", endpoint.lstrip("/"))
 
     def _make_request(self, method: str, endpoint: str, data: dict = None, 
-                      headers: dict = None, follow_redirects: bool = True) -> requests.Response:
+                      headers: dict = None, follow_redirects: bool = True,
+                      form_data: bool = False) -> requests.Response:
         url = self._build_url(endpoint)
         kwargs = {
             "timeout": self.timeout,
@@ -205,9 +207,22 @@ class TestExecutor:
         else:
             kwargs["headers"] = self._build_headers()
         
+        # ✅ Injecter les query auth params sans écraser les params existants
+        if self._query_auth_params:
+            if "params" not in kwargs:
+                kwargs["params"] = {}
+            # Copier d'abord les params existants (skip, limit, etc.)
+            # puis ajouter les auth params (qui ont priorité)
+            existing = dict(kwargs.get("params", {}))
+            existing.update(self._query_auth_params)
+            kwargs["params"] = existing
+        
         if data:
-            if isinstance(data, dict):
-                # Essayer JSON d'abord, puis form data
+            if form_data:
+                # ✅ OAuth2PasswordBearer expects form-urlencoded (not JSON)
+                kwargs["data"] = data
+            elif isinstance(data, dict):
+                # Default: JSON
                 kwargs["json"] = data
             else:
                 kwargs["data"] = data
@@ -330,8 +345,9 @@ class TestExecutor:
         endpoint = step.get("endpoint", "/")
         resolved_endpoint = self.context.resolve(endpoint)
         data = step.get("body") or step.get("data")  # Support both 'body' et 'data'
+        form_data = step.get("form_data", False)  # ✅ Support form-urlencoded for OAuth2
 
-        resp = self._make_request(method, resolved_endpoint, data=data)
+        resp = self._make_request(method, resolved_endpoint, data=data, form_data=form_data)
         self._last_response = resp
         self._try_parse_json(resp)
 
@@ -683,7 +699,7 @@ class TestExecutor:
         except Exception:
             self._last_json = None
 
-    def check_connectivity(self) -> tuple[bool, str]:
+    def check_connectivity(self) -> Tuple[bool, str]:
         """Vérifie que l'application cible est accessible."""
         try:
             resp = self._make_request("GET", "/", follow_redirects=True)
@@ -740,9 +756,10 @@ class TestExecutor:
         
         last_error = None
         
+        user_provided_credentials = credentials is not None
+
         for attempt in range(1, max_attempts + 1):
-            
-            # Générer de nouveaux credentials à chaque tentative
+            # Générer de nouveaux credentials seulement quand l'utilisateur n'en a pas fourni
             if credentials is None:
                 if agent and api_model:
                     credentials = agent.generate_test_credentials(
@@ -753,18 +770,31 @@ class TestExecutor:
                 else:
                     # Fallback rétro-compatible si pas d'agent
                     return self._try_auth_once_simple(auth_routes, credentials, attempt)
-            
-            result = self._try_auth_once(auth_routes, credentials, attempt)
-            
+
+            # Pour credentials fournis par l'utilisateur, on ne génère pas de nouvelles données auto
+            if user_provided_credentials:
+                result = self._try_auth_once(auth_routes, credentials, attempt)
+            else:
+                result = self._try_auth_once(auth_routes, credentials, attempt)
+
             if result['success']:
                 result['attempts'] = attempt
                 return result
-            
+
             last_error = result.get('error', '')
-            
+
             # Analyser l'erreur pour adapter la stratégie
             strategy = self._analyze_auth_error(result)
-            
+
+            if user_provided_credentials:
+                # Si on a des credentials explicitement fournis, ne pas repartir sur Gemini
+                if strategy == 'retry_existing':
+                    result = self._try_login_only(auth_routes, credentials)
+                    result['attempts'] = attempt
+                    return result
+                result['attempts'] = attempt
+                return result
+
             if strategy == 'stop':
                 # Erreur non récupérable
                 break
@@ -775,7 +805,7 @@ class TestExecutor:
                     result['attempts'] = attempt
                     return result
             # else : retry_new_data → régénérer au prochain tour
-            
+
             credentials = None  # Régénérer à la prochaine itération
         
         # Toutes les tentatives échouées
@@ -826,6 +856,7 @@ class TestExecutor:
             'action': f"{login_route['method']}_REQUEST",
             'endpoint': login_route['path'],
             'body': credentials.get('login_body', {}),
+            'form_data': False, 
             'description': f"Login at {login_route['path']}"
         }
         login_result = self._execute_step(login_step)
@@ -833,7 +864,17 @@ class TestExecutor:
         result['login_result'] = login_result_dict
 
         status_code = login_result_dict.get('response_status') or login_result_dict.get('status_code', 0)
-        response_body = self._last_response.text if self._last_response else ''
+        
+        # Préférer le JSON déjà parsé (ou la méthode json())
+        if self._last_json is not None:
+            response_body = self._last_json
+        elif self._last_response is not None:
+            try:
+                response_body = self._last_response.json()
+            except Exception:
+                response_body = {}
+        else:
+            response_body = {}
         
         if status_code not in (200, 201):
             result['error'] = f"Login HTTP {status_code}"
@@ -842,9 +883,14 @@ class TestExecutor:
         # Extraction du token
         try:
             if isinstance(response_body, str):
-                body = json.loads(response_body)
+                try:
+                    body = json.loads(response_body)
+                except Exception:
+                    body = {}
+            elif isinstance(response_body, dict):
+                body = response_body
             else:
-                body = response_body or {}
+                body = {}
             
             # Chercher le token
             token_keys = ['access_token', 'token', 'jwt', 'accessToken',
@@ -919,6 +965,7 @@ class TestExecutor:
             'action': f"{login_route['method']}_REQUEST",
             'endpoint': login_route['path'],
             'body': credentials.get('login_body', {}),
+            'form_data': False, 
             'description': f"Login at {login_route['path']}"
         }
         login_result = self._execute_step(login_step)
@@ -926,7 +973,16 @@ class TestExecutor:
         result['login_result'] = login_result_dict
         
         status_code = login_result_dict.get('response_status') or login_result_dict.get('status_code', 0)
-        response_body = self._last_response.text if self._last_response else ''
+        
+        if self._last_json is not None:
+            response_body = self._last_json
+        elif self._last_response is not None:
+            try:
+                response_body = self._last_response.json()
+            except Exception:
+                response_body = {}
+        else:
+            response_body = {}
         
         if status_code not in (200, 201):
             result['error'] = f"Login échoué : HTTP {status_code}"
@@ -936,9 +992,14 @@ class TestExecutor:
         import json
         try:
             if isinstance(response_body, str):
-                body = json.loads(response_body)
+                try:
+                    body = json.loads(response_body)
+                except Exception:
+                    body = {}
+            elif isinstance(response_body, dict):
+                body = response_body
             else:
-                body = response_body or {}
+                body = {}
             
             token_keys = ['access_token', 'token', 'jwt', 'accessToken',
                           'id_token', 'auth_token', 'bearer_token']
@@ -980,6 +1041,7 @@ class TestExecutor:
             'action': f"{login_route['method']}_REQUEST",
             'endpoint': login_route['path'],
             'body': credentials.get('login_body', {}),
+            'form_data': False, 
             'description': f"Login-only at {login_route['path']}"
         }
         result = self._execute_step(login_step)
@@ -1126,17 +1188,16 @@ class TestExecutor:
             # ─ API KEY ───────────────────────────────────────────────────────
             elif auth_type == 'api_key':
                 if location == 'query':
-                    # Para query param: sera géré au niveau de chaque requête
-                    # (stocké dans les headers pour maintenant, à adapter si besoin)
-                    self._default_headers[header_name] = token
-                    self.session.headers.update(self._default_headers)
+                    # Stocker pour injection en query param à chaque requête
+                    param_name = auth_scheme.get('param_name') or auth_scheme.get('header_name', 'api_key')
+                    self._query_auth_params[param_name] = token
                     return {
                         'success': True,
-                        'method': 'api_key',
-                        'location': f'query:{header_name}',
-                        'message': f'Injected API Key into query param: {header_name}'
+                        'method': 'api_key_query',
+                        'location': f'query:{param_name}',
+                        'message': f'API Key stored for query param injection: {param_name}'
                     }
-                else:  # header (default)
+                else:
                     self._default_headers[header_name] = token
                     self.session.headers.update(self._default_headers)
                     return {
@@ -1164,6 +1225,18 @@ class TestExecutor:
                     'method': 'basic',
                     'location': 'header:Authorization',
                     'message': 'Injected Basic authentication'
+                }
+            
+            # ─ QUERY TOKEN (token passé en query param, pattern custom) ──────────
+            elif auth_type in ('query_token', 'query'):
+                param_name = auth_scheme.get('param_name') or auth_scheme.get('header_name', 'token')
+                self._query_auth_params[param_name] = token
+                token_preview = (token[:20] + '...') if len(token) > 20 else token
+                return {
+                    'success': True,
+                    'method': 'query_token',
+                    'location': f'query:{param_name}',
+                    'message': f'Token stored for query param injection: ?{param_name}={token_preview}'
                 }
             
             # ─ NONE / DEFAULT ────────────────────────────────────────────────

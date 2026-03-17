@@ -591,7 +591,7 @@ class OpenAPIParser:
                     steps.append({
                         "step": step_num,
                         "action": f"{method}_REQUEST",
-                        "endpoint": concrete_path,
+                        "endpoint": endpoint,
                         "description": f"{method} {path} — Without authentication",
                         "expected_status": 401,
                         "skip_auth": True,
@@ -607,7 +607,7 @@ class OpenAPIParser:
                     steps.append({
                         "step": step_num,
                         "action": f"{method}_REQUEST",
-                        "endpoint": concrete_path,
+                        "endpoint": endpoint,
                         "body": payload_injection,
                         "description": f"{method} {path} — SQL injection test",
                         "expected_status": 400,
@@ -1045,31 +1045,76 @@ class OpenAPIParser:
 
     def detect_protected_routes(self, spec: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """
-        Retourne la liste des paths qui nécessitent une authentification
-        (ont un securityRequirement ou un tag auth-like).
-        
-        Args:
-            spec: Optional spec dict. If None, uses self._spec
-            
-        Returns:
-            List of {'path': str, 'method': str} dicts
+        Retourne la liste des paths qui nécessitent une authentification.
+
+        Couvre 4 patterns (généraliste, ordre de priorité) :
+        1. security explicite non vide sur l'opération
+        2. security global non vide à la racine de la spec
+        3. securitySchemes définis dans components (API déclarée sécurisée)
+        4. Paramètre token en query param sur l'opération (pattern custom courant)
+           → Exclure les endpoints d'auth (/login, /register, /token…)
         """
         spec = spec or self._spec
         if not spec:
             return []
-        
+
         protected = []
-        global_security = spec.get('security', [])
+        global_security = spec.get('security')  # None si absent, [] si vide explicite
+
+        # Pattern 3 : securitySchemes définis → API a un mécanisme d'auth
+        security_schemes = (
+            spec.get('components', {}).get('securitySchemes', {})
+            or spec.get('securityDefinitions', {})  # Swagger 2.0
+        )
+        has_security_schemes = bool(security_schemes)
+
+        # Patterns de noms de paramètre token (query param auth custom)
+        TOKEN_PARAM_NAMES = ('token', 'access_token', 'api_token',
+                             'auth_token', 'jwt', 'bearer')
+
+        # Patterns d'endpoints d'auth à exclure du Pattern 4
+        AUTH_PATH_KEYWORDS = ('login', 'signin', 'sign-in', 'logout',
+                              'register', 'signup', 'sign-up', 'token',
+                              'refresh', 'auth', 'oauth')
 
         for path, methods in spec.get('paths', {}).items():
+            path_lower = path.lower()
+
             for method, operation in methods.items():
                 if method.upper() not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
                     continue
 
-                op_security = operation.get('security', global_security)
+                op_security_raw = operation.get('security')  # None = non défini localement
 
-                # Route protégée si security est défini et non vide
-                if op_security and op_security != [{}]:
+                if op_security_raw is not None:
+                    # security défini explicitement : [] = opt-out, [{...}] = protégé
+                    is_protected = bool(op_security_raw) and op_security_raw != [{}]
+
+                elif global_security is not None:
+                    # Hériter du security global
+                    is_protected = bool(global_security) and global_security != [{}]
+
+                elif has_security_schemes:
+                    # securitySchemes déclarés mais pas appliqués explicitement
+                    # → supposer protégé (opt-in implicite)
+                    is_protected = True
+
+                else:
+                    # Pattern 4 : chercher un paramètre token en query
+                    # Exclure les endpoints d'auth eux-mêmes (login, register…)
+                    is_auth_endpoint = any(kw in path_lower for kw in AUTH_PATH_KEYWORDS)
+                    if is_auth_endpoint:
+                        is_protected = False
+                    else:
+                        params = operation.get('parameters', [])
+                        has_token_param = any(
+                            p.get('name', '').lower() in TOKEN_PARAM_NAMES
+                            and p.get('in') == 'query'
+                            for p in params
+                        )
+                        is_protected = has_token_param
+
+                if is_protected:
                     protected.append({'path': path, 'method': method.upper()})
 
         return protected
@@ -1238,6 +1283,42 @@ class OpenAPIParser:
                         'confidence': 0.75,
                         'description': 'API Key detected from scheme name'
                     }
+            
+            # ─ FALLBACK : Query param token (pattern custom sans securitySchemes) ──
+            # Chercher sur des endpoints NON-AUTH pour éviter les faux positifs
+            # (le endpoint login peut avoir un param token en output, pas en input)
+            if result['type'] == 'none':
+                TOKEN_PARAM_NAMES = ('token', 'access_token', 'api_token',
+                                     'auth_token', 'jwt', 'bearer')
+                AUTH_PATH_KEYWORDS = ('login', 'signin', 'sign-in', 'logout',
+                                      'register', 'signup', 'sign-up',
+                                      'refresh', 'oauth')
+
+                for path, methods in spec.get('paths', {}).items():
+                    path_lower = path.lower()
+                    # Ignorer les endpoints d'auth
+                    if any(kw in path_lower for kw in AUTH_PATH_KEYWORDS):
+                        continue
+
+                    for method, operation in methods.items():
+                        if method.upper() not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
+                            continue
+                        params = operation.get('parameters', [])
+                        for p in params:
+                            p_name_raw = p.get('name', '')
+                            p_name = p_name_raw.lower()
+                            p_in = p.get('in', '')
+                            if p_name in TOKEN_PARAM_NAMES and p_in == 'query':
+                                return {
+                                    'type': 'query_token',
+                                    'location': 'query',
+                                    'header_name': p_name_raw,  # nom exact du param
+                                    'param_name': p_name_raw,   # alias explicite
+                                    'prefix': None,
+                                    'scheme_name': p_name_raw,
+                                    'confidence': 0.80,
+                                    'description': f'Token as query param: ?{p_name_raw}=<token>'
+                                }
             
             return result
             
