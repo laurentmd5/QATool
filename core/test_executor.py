@@ -1162,8 +1162,8 @@ class TestExecutor:
             }
         
         try:
-            auth_type = auth_scheme.get('type', 'bearer').lower()
-            location = auth_scheme.get('location', 'header').lower()
+            auth_type = (auth_scheme.get('type') or 'bearer').lower()
+            location = (auth_scheme.get('location') or 'header').lower()
             header_name = auth_scheme.get('header_name', 'Authorization')
             prefix = auth_scheme.get('prefix', '')
             

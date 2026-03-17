@@ -1176,7 +1176,7 @@ class OpenAPIParser:
                 return result
             
             if not schemes:
-                return result
+                schemes = {}
             
             # Analyser chaque schéma de sécurité disponible
             for scheme_name, scheme_obj in schemes.items():
