@@ -1,0 +1,266 @@
+{
+  "timestamp": "La date du jour estÿ: 17/03/2026 \nEntrez la nouvelle dateÿ: (jj-mm-aa)",
+  "api": "Commercial Calls Manager",
+  "auth_success": false,
+  "tests_passed": 0,
+  "tests_failed": 32,
+  "success_rate": 0.0,
+  "results": [
+    {
+      "step": 1,
+      "method": "GET",
+      "endpoint": "/api/v1/login",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 2,
+      "method": "GET",
+      "endpoint": "/api/v1/me",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 3,
+      "method": "GET",
+      "endpoint": "/api/v1/users",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 4,
+      "method": "GET",
+      "endpoint": "/api/v1/users",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 5,
+      "method": "GET",
+      "endpoint": "/api/v1/users/{user_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 6,
+      "method": "GET",
+      "endpoint": "/api/v1/users/{user_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 7,
+      "method": "GET",
+      "endpoint": "/api/v1/users/{user_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 8,
+      "method": "GET",
+      "endpoint": "/api/v1/users/commercials",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 9,
+      "method": "GET",
+      "endpoint": "/api/v1/users/inactive",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 10,
+      "method": "GET",
+      "endpoint": "/api/v1/clients",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 11,
+      "method": "GET",
+      "endpoint": "/api/v1/clients",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 12,
+      "method": "GET",
+      "endpoint": "/api/v1/clients/{client_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 13,
+      "method": "GET",
+      "endpoint": "/api/v1/clients/{client_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 14,
+      "method": "GET",
+      "endpoint": "/api/v1/clients/{client_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 15,
+      "method": "GET",
+      "endpoint": "/api/v1/clients/import",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 16,
+      "method": "GET",
+      "endpoint": "/api/v1/clients/redistribute",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 17,
+      "method": "GET",
+      "endpoint": "/api/v1/calls",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 18,
+      "method": "GET",
+      "endpoint": "/api/v1/calls",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 19,
+      "method": "GET",
+      "endpoint": "/api/v1/calls/{call_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 20,
+      "method": "GET",
+      "endpoint": "/api/v1/calls/{call_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 21,
+      "method": "GET",
+      "endpoint": "/api/v1/calls/stats",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 22,
+      "method": "GET",
+      "endpoint": "/api/v1/recordings",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 23,
+      "method": "GET",
+      "endpoint": "/api/v1/recordings/{recording_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 24,
+      "method": "GET",
+      "endpoint": "/api/v1/recordings/{recording_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 25,
+      "method": "GET",
+      "endpoint": "/api/v1/recordings/by-call/{call_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 26,
+      "method": "GET",
+      "endpoint": "/api/v1/recordings/by-call/{call_id}/play",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 27,
+      "method": "GET",
+      "endpoint": "/api/v1/recordings/by-call/{call_id}/download",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 28,
+      "method": "GET",
+      "endpoint": "/api/v1/performance/commercials",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 29,
+      "method": "GET",
+      "endpoint": "/api/v1/performance/commercials/{commercial_id}",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 30,
+      "method": "GET",
+      "endpoint": "/api/v1/performance/my-performance",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 31,
+      "method": "GET",
+      "endpoint": "/",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    },
+    {
+      "step": 32,
+      "method": "GET",
+      "endpoint": "/health",
+      "status": "ERROR",
+      "pass": false,
+      "message": "'TestExecutor' object has no attribute 'execute_step'"
+    }
+  ]
+}

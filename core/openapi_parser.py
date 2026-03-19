@@ -83,7 +83,14 @@ from pathlib import Path
 
 
 # URLs courantes où les specs OpenAPI sont auto-exposées
+# PRIORITÉ: drf_yasg (Django REST Framework) patterns en PREMIER
 COMMON_SPEC_URLS = [
+    # drf_yasg (Django REST Framework with Swagger/OpenAPI) — TESTED FIRST
+    "/api/docs/?format=openapi",
+    "/docs/?format=openapi",
+    "/api/redoc/?format=openapi",
+    "/swagger-ui/?format=openapi",
+    # Standard OpenAPI patterns
     "/openapi.json",
     "/swagger.json",
     "/api/openapi.json",
@@ -93,6 +100,20 @@ COMMON_SPEC_URLS = [
     "/api/v1/openapi.json",
     "/v2/openapi.json",
     "/api/v2/openapi.json",
+    "/api/schema/",
+    "/api/schema.json",
+    "/schema/",
+    "/schema.json",
+    "/swagger/?format=openapi",
+    "/api-docs/",
+    "/api/docs/openapi.json",
+    "/api/v1/schema/",
+    "/api/v2/schema/",
+    "/docs/schema/",
+    # FastAPI
+    "/openapi.json.json",
+    # Additional common patterns
+    "/api/?format=openapi",
 ]
 
 COMMON_YAML_URLS = [
@@ -101,6 +122,14 @@ COMMON_YAML_URLS = [
     "/swagger.yaml",
     "/swagger.yml",
     "/api/openapi.yaml",
+    "/api/schema.yaml",
+    "/schema.yaml",
+    "/api/v1/schema.yaml",
+    "/api/v2/schema.yaml",
+    "/docs/schema.yaml",
+    "/api/docs/openapi.yaml",
+    "/api/v1/openapi.yaml",
+    "/api/v2/openapi.yaml",
 ]
 
 
@@ -124,7 +153,7 @@ class OpenAPIParser:
         Initialise le parser.
         
         Args:
-            base_url: URL de base de l'API (ex: http://localhost:5000)
+            base_url: URL de base de l'API (ex: http://localhost:8000)
         """
         self.base_url = base_url.rstrip("/")
         self._spec: Optional[Dict[str, Any]] = None
@@ -191,10 +220,13 @@ class OpenAPIParser:
         Tente de découvrir automatiquement la spec OpenAPI.
         Testas les URLs courantes dans l'ordre.
         
+        Timeout: 3 secondes par tentative
+        Une seule tentative par URL
+        Temps total max: ~105 secondes (35 URLs × 3s)
+        
         Ordre de tentative:
         1. URLs JSON courantes
         2. URLs YAML courantes
-        3. Scraping de /docs ou /swagger-ui HTML si disponible
         
         Returns:
             URL trouvée (relative ou absolue) ou None si aucune spec trouvée.
@@ -221,6 +253,19 @@ class OpenAPIParser:
                             return relative_url
                         except:
                             continue
+                    else:
+                        # Certains endpoints OpenAPI ne terminent pas par .json/.yaml
+                        try:
+                            resp.json()
+                            self.load_from_url(url)
+                            return relative_url
+                        except Exception:
+                            try:
+                                yaml.safe_load(resp.text)
+                                self.load_from_url(url)
+                                return relative_url
+                            except Exception:
+                                continue
             except requests.RequestException:
                 continue
         
@@ -629,6 +674,25 @@ class OpenAPIParser:
         
         # ── Résumé du plan ──────────────────────────────────────────────────
         
+        # Propager le skip pour les dépendants de resources multipart skippées
+        skipped_resources = set()
+        for step in steps:
+            if step.get('skip_reason') == 'multipart_file_upload':
+                endpoint = step.get('endpoint', '')
+                segments = [s for s in endpoint.split('/') if s and not s.startswith('{')]
+                if segments:
+                    resource = segments[-1].rstrip('s')
+                    if resource:
+                        skipped_resources.add(resource)
+
+        for step in steps:
+            endpoint = step.get('endpoint', '')
+            for resource in skipped_resources:
+                if f'{{{resource}_id}}' in endpoint or f'{{{resource}}}' in endpoint:
+                    if not step.get('skip_reason'):
+                        step['skip_reason'] = 'dependency_not_created'
+                        step['description'] = step.get('description', '') + f' [SKIP: {resource} jamais créé]'
+
         # Réordonner les steps pour assurer l'ordonnancement correct
         steps = self._sort_steps(steps)
         
@@ -743,7 +807,7 @@ class OpenAPIParser:
 
         return sorted_steps
     
-    def _generate_test_data(self, schema: Dict[str, Any], max_depth: int = 5) -> Any:
+    def _generate_test_data(self, schema: Dict[str, Any], max_depth: int = 5, visited_refs: set = None) -> Any:
         """
         Génère des données de test réalistes depuis un schema JSON Schema.
         
@@ -754,27 +818,69 @@ class OpenAPIParser:
         - boolean → True
         - array → [premier élément]
         - object → {propriétés requises}
-        - $ref → résoudre depuis components/schemas
+        - $ref → résoudre depuis components/schemas (avec détection des cycles)
         
         Args:
             schema: Le schema JSON à générer
             max_depth: Profondeur max de résolution (éviter les boucles infinies)
+            visited_refs: Set des $refs déjà visités pour détecter les cycles
             
         Returns:
             Données de test générées
         """
+        if visited_refs is None:
+            visited_refs = set()
+        
         if max_depth <= 0:
             return None
         
         # Résoudre $ref
         if "$ref" in schema:
-            ref_schema = self._resolve_ref(schema["$ref"])
-            return self._generate_test_data(ref_schema, max_depth - 1)
+            ref_key = schema["$ref"]
+            # Détection du cycle : si on a déjà visité cette ref, la passer
+            if ref_key in visited_refs:
+                return None  # Cycle détecté, retourner None
+            
+            visited_refs.add(ref_key)
+            ref_schema = self._resolve_ref(ref_key)
+            result = self._generate_test_data(ref_schema, max_depth - 1, visited_refs)
+            visited_refs.discard(ref_key)  # Autoriser la ref dans d'autres branches
+            return result
         
-        # allOf, oneOf, anyOf: prendre le premier
-        for comb_key in ["allOf", "oneOf", "anyOf"]:
+        # allOf: FUSIONNER les propriétés et required de tous les éléments
+        if "allOf" in schema:
+            merged = {}
+            merged_required = set()
+            merged_properties = {}
+            
+            for sub_schema in schema.get("allOf", []):
+                if "$ref" in sub_schema:
+                    sub_schema = self._resolve_ref(sub_schema["$ref"])
+                
+                # Fusionner les propriétés
+                if "properties" in sub_schema:
+                    merged_properties.update(sub_schema["properties"])
+                
+                # Fusionner les required
+                if "required" in sub_schema:
+                    merged_required.update(sub_schema["required"])
+            
+            # Construire un schéma merged pour traitement normal
+            if merged_properties:
+                merged["type"] = "object"
+                merged["properties"] = merged_properties
+                merged["required"] = list(merged_required)
+                return self._generate_test_data(merged, max_depth - 1, visited_refs)
+            
+            # Si pas de properties, traiter le premier schéma (fallback)
+            if schema["allOf"]:
+                return self._generate_test_data(schema["allOf"][0], max_depth - 1, visited_refs)
+            return None
+        
+        # oneOf, anyOf: prendre le premier (autres pattern plus complexe, à améliorer)
+        for comb_key in ["oneOf", "anyOf"]:
             if comb_key in schema:
-                return self._generate_test_data(schema[comb_key][0], max_depth - 1)
+                return self._generate_test_data(schema[comb_key][0], max_depth - 1, visited_refs)
         
         schema_type = schema.get("type")
         
@@ -787,13 +893,13 @@ class OpenAPIParser:
             for prop_name in list(required) + list(properties.keys())[:2]:
                 if prop_name in properties:
                     result[prop_name] = self._generate_test_data(
-                        properties[prop_name], max_depth - 1
+                        properties[prop_name], max_depth - 1, visited_refs
                     )
             return result
         
         elif schema_type == "array":
             items_schema = schema.get("items", {})
-            return [self._generate_test_data(items_schema, max_depth - 1)]
+            return [self._generate_test_data(items_schema, max_depth - 1, visited_refs)]
         
         elif schema_type == "string":
             # Enum : prendre la première valeur valide
@@ -1229,6 +1335,9 @@ class OpenAPIParser:
         - Nom du header/param: ex: 'Authorization', 'X-API-Key', etc.
         - Prefix: ex: 'Bearer', 'Token', etc.
         
+        Returns first matching scheme. For multi-auth support, use detect_auth_schemes()
+        to get ALL available schemes and try them in order.
+        
         Args:
             spec: Optional spec dict. If None, uses self._spec
             
@@ -1243,27 +1352,43 @@ class OpenAPIParser:
                 'description': 'HTTP Bearer token'
             }
         """
-        spec = spec or self._spec
-        if not spec:
-            return {
-                'type': 'none',
-                'location': None,
-                'header_name': None,
-                'prefix': None,
-                'scheme_name': None,
-                'confidence': 0.0,
-                'description': 'No spec loaded'
-            }
+        schemes = self.detect_auth_schemes(spec)
+        if schemes:
+            return schemes[0]  # Retourner le premier (priorité + confiance)
         
-        result = {
+        return {
             'type': 'none',
             'location': None,
             'header_name': None,
             'prefix': None,
             'scheme_name': None,
             'confidence': 0.0,
-            'description': 'Not detected'
+            'description': 'No authentication required'
         }
+    
+    def detect_auth_schemes(self, spec: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        """
+        Détecte TOUS les schémas d'authentification disponibles dans l'API.
+        Retourne une liste ordonnée par confiance / préférence.
+        
+        Utile pour les APIs avec multi-auth support (Bearer OU ApiKey).
+        Pour chaque schéma détecté, l'exécuteur peut essayer l'auth en ordre.
+        
+        Args:
+            spec: Optional spec dict. If None, uses self._spec
+            
+        Returns:
+            List de dicts auth_scheme, triés par confidence décroissante:
+            [
+                {'type': 'bearer', 'confidence': 0.99, ...},
+                {'type': 'api_key', 'confidence': 0.85, ...},
+            ]
+        """
+        spec = spec or self._spec
+        if not spec:
+            return []
+        
+        all_schemes = []
         
         try:
             # OpenAPI 3.0+: securitySchemes en components
@@ -1273,7 +1398,7 @@ class OpenAPIParser:
             elif 'securityDefinitions' in spec:
                 schemes = spec.get('securityDefinitions', {})
             else:
-                return result
+                return []
             
             if not schemes:
                 schemes = {}
@@ -1287,7 +1412,7 @@ class OpenAPIParser:
                     bearer_scheme = scheme_obj.get('scheme', '').lower()
                     
                     if bearer_scheme == 'bearer':
-                        return {
+                        all_schemes.append({
                             'type': 'bearer',
                             'location': 'header',
                             'header_name': 'Authorization',
@@ -1295,9 +1420,9 @@ class OpenAPIParser:
                             'scheme_name': scheme_name,
                             'confidence': 0.99,
                             'description': 'HTTP Bearer token (JWT or similar)'
-                        }
+                        })
                     elif bearer_scheme == 'basic':
-                        return {
+                        all_schemes.append({
                             'type': 'basic',
                             'location': 'header',
                             'header_name': 'Authorization',
@@ -1305,10 +1430,10 @@ class OpenAPIParser:
                             'scheme_name': scheme_name,
                             'confidence': 0.99,
                             'description': 'HTTP Basic authentication'
-                        }
+                        })
                     else:
                         # Custom HTTP scheme (e.g., "Token", "Digest")
-                        return {
+                        all_schemes.append({
                             'type': 'custom',
                             'location': 'header',
                             'header_name': 'Authorization',
@@ -1316,14 +1441,14 @@ class OpenAPIParser:
                             'scheme_name': scheme_name,
                             'confidence': 0.85,
                             'description': f'Custom HTTP scheme: {bearer_scheme}'
-                        }
+                        })
                 
                 # ─ TYPE: APIKEYHEADER / APIKEY ──────────────────────────
                 elif scheme_type == 'apikey':
                     param_name = scheme_obj.get('name', 'X-API-Key')
                     param_in = scheme_obj.get('in', 'header').lower()
                     
-                    return {
+                    all_schemes.append({
                         'type': 'api_key',
                         'location': param_in,  # 'header' or 'query'
                         'header_name': param_name,
@@ -1331,12 +1456,12 @@ class OpenAPIParser:
                         'scheme_name': scheme_name,
                         'confidence': 0.99,
                         'description': f'API Key in {param_in}: {param_name}'
-                    }
+                    })
                 
                 # ─ TYPE: OAUTH2 ─────────────────────────────────────────
                 elif scheme_type == 'oauth2':
                     # OAuth2 typically uses Bearer token in Authorization header
-                    return {
+                    all_schemes.append({
                         'type': 'oauth2',
                         'location': 'header',
                         'header_name': 'Authorization',
@@ -1344,11 +1469,11 @@ class OpenAPIParser:
                         'scheme_name': scheme_name,
                         'confidence': 0.95,
                         'description': 'OAuth 2.0 with Bearer token'
-                    }
+                    })
                 
                 # ─ TYPE: OPENID CONNECT ─────────────────────────────────
                 elif scheme_type == 'openidconnect':
-                    return {
+                    all_schemes.append({
                         'type': 'openid',
                         'location': 'header',
                         'header_name': 'Authorization',
@@ -1356,15 +1481,19 @@ class OpenAPIParser:
                         'scheme_name': scheme_name,
                         'confidence': 0.95,
                         'description': 'OpenID Connect with Bearer token'
-                    }
+                    })
             
             # Si aucun scheme spécifique ne correspond, chercher des patterns
             # dans les noms (ex: "bearerAuth", "api_key", etc.)
             for scheme_name in schemes.keys():
+                # Skip if already added
+                if any(s['scheme_name'] == scheme_name for s in all_schemes):
+                    continue
+                
                 sch_lower = scheme_name.lower()
                 
                 if 'bearer' in sch_lower:
-                    return {
+                    all_schemes.append({
                         'type': 'bearer',
                         'location': 'header',
                         'header_name': 'Authorization',
@@ -1372,9 +1501,9 @@ class OpenAPIParser:
                         'scheme_name': scheme_name,
                         'confidence': 0.80,
                         'description': 'Bearer token detected from scheme name'
-                    }
+                    })
                 elif 'api' in sch_lower and 'key' in sch_lower:
-                    return {
+                    all_schemes.append({
                         'type': 'api_key',
                         'location': 'header',
                         'header_name': 'X-API-Key',
@@ -1382,12 +1511,11 @@ class OpenAPIParser:
                         'scheme_name': scheme_name,
                         'confidence': 0.75,
                         'description': 'API Key detected from scheme name'
-                    }
+                    })
             
             # ─ FALLBACK : Query param token (pattern custom sans securitySchemes) ──
             # Chercher sur des endpoints NON-AUTH pour éviter les faux positifs
-            # (le endpoint login peut avoir un param token en output, pas en input)
-            if result['type'] == 'none':
+            if not all_schemes:
                 TOKEN_PARAM_NAMES = ('token', 'access_token', 'api_token',
                                      'auth_token', 'jwt', 'bearer')
                 AUTH_PATH_KEYWORDS = ('login', 'signin', 'sign-in', 'logout',
@@ -1409,26 +1537,27 @@ class OpenAPIParser:
                             p_name = p_name_raw.lower()
                             p_in = p.get('in', '')
                             if p_name in TOKEN_PARAM_NAMES and p_in == 'query':
-                                return {
+                                all_schemes.append({
                                     'type': 'query_token',
                                     'location': 'query',
-                                    'header_name': p_name_raw,  # nom exact du param
-                                    'param_name': p_name_raw,   # alias explicite
+                                    'header_name': p_name_raw,
+                                    'param_name': p_name_raw,
                                     'prefix': None,
                                     'scheme_name': p_name_raw,
                                     'confidence': 0.80,
                                     'description': f'Token as query param: ?{p_name_raw}=<token>'
-                                }
+                                })
+                                break
+                    if all_schemes:
+                        break
             
-            return result
+            # Sort by confidence descending, then by type priority
+            type_priority = {'bearer': 1, 'oauth2': 2, 'api_key': 3, 'basic': 4, 'custom': 5, 'query_token': 6}
+            all_schemes.sort(
+                key=lambda s: (-s.get('confidence', 0), type_priority.get(s['type'], 999))
+            )
+            
+            return all_schemes
             
         except Exception as e:
-            return {
-                'type': 'error',
-                'location': None,
-                'header_name': None,
-                'prefix': None,
-                'scheme_name': None,
-                'confidence': 0.0,
-                'description': f'Error detecting auth scheme: {str(e)[:50]}'
-            }
+            return []

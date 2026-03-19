@@ -580,7 +580,7 @@ function getSentinelStepIcon(status) {
     case 'PASS':  return '✓'
     case 'FAIL':  return '✗'
     case 'ERROR': return '!'
-    case 'SKIP':  return '·'
+    case 'SKIP':  return '⏭'  // nouvelle icône SKIP
     default:      return '·'
   }
 }

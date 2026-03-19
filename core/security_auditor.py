@@ -14,8 +14,8 @@ from typing import Optional, Callable, List, Dict
 from urllib.parse import urljoin, quote
 
 
-SECURITY_SYSTEM_PROMPT = """Tu es un expert en sécurité applicative (pentest web) spécialisé sur les APIs Python (Flask, Django).
-Tu dois générer des plans de test de sécurité basés sur l'OWASP Top 10.
+SECURITY_SYSTEM_PROMPT = """Tu es un expert en sécurité applicative (pentest web) spécialisé sur les APIs web (Python, Node.js, Java, Go, etc.).
+Tu dois générer des plans de test de sécurité basés sur l'OWASP Top 10, adaptés au framework cible.
 
 Génère uniquement du JSON valide, sans markdown ni backticks.
 
@@ -46,8 +46,13 @@ Format de réponse :
 Severity valeurs : CRITICAL, HIGH, MEDIUM, LOW, INFO
 Génère des checks réalistes et non destructifs (pas de DELETE sur données critiques).
 Couvre au minimum : A01 (Access Control), A02 (Crypto), A03 (Injection), A05 (Misconfig), A06 (Vulnerable Components), A07 (Auth Failures).
-Pour les injections SQL, utilise des payloads basiques et non destructifs comme: 1 OR 1=1, ' OR '1'='1, admin'--
-Pour les tests d'auth, teste des tokens invalides, expirés, ou absents."""
+
+IMPORTANT: 
+- Adapte les payloads et endpoints au framework spécifié dans le contexte
+- Pour SQL injections: utilise des payloads non destructifs (1 OR 1=1, ' OR '1'='1, admin'--) 
+- Pour les tests d'auth: teste des tokens invalides, expirés, ou absents
+- Ne génère JAMAIS de checks Flask-spécifiques pour FastAPI, ou vice-versa
+- Les endpoints de test doivent être réalistes pour le framework détecté"""
 
 
 SEVERITY_SCORE = {"CRITICAL": 10, "HIGH": 7, "MEDIUM": 4, "LOW": 2, "INFO": 0}
@@ -336,19 +341,68 @@ class SecurityAuditor:
         self._audit_plan = None
 
     def generate_audit_plan(self, app_description: str = "") -> dict:
-        """Génère un plan d'audit de sécurité via Gemini 3."""
+        """Génère un plan d'audit de sécurité via Gemini 3, adapté au framework détecté."""
         try:
             from google import genai
             client = genai.Client(api_key=self.api_key)
         except ImportError:
             raise ImportError("Installez google-genai: pip install google-genai")
 
-        user_prompt = f"""Application cible : {self.base_url}
-Description : {app_description or 'Application web Python (Flask/Django)'}
+        # Contexte framework pour le prompt
+        FRAMEWORK_CONTEXT = {
+            "fastapi":   "FastAPI (Python, Pydantic, async, Uvicorn/Starlette)",
+            "flask":     "Flask (Python, Werkzeug, WSGI, Jinja2)",
+            "django":    "Django (Python, ORM, DRF, WSGI/ASGI)",
+            "starlette": "Starlette (Python, async, ASGI)",
+            "generic":   "API REST (framework non déterminé)",
+        }
+        framework_ctx = FRAMEWORK_CONTEXT.get(self.framework, "API REST générique")
 
-Génère un plan d'audit de sécurité OWASP complet et ciblé pour cette application.
-Inclus des checks pour les vulnérabilités les plus fréquentes sur les APIs Python.
-Les endpoints de test doivent être réalistes pour une app web standard.
+        # Checks spécifiques par framework
+        FRAMEWORK_CHECKS_CONTEXT = {
+            "fastapi": """
+Pour FastAPI spécifiquement, inclure aussi :
+- Mauvaise configuration CORS (origins wildcards)
+- Dépendances FastAPI non validées (Depends() contournable)
+- Injection via Pydantic models (validation bypass)
+- OpenAPI schema exposé en production (information disclosure)""",
+
+            "flask": """
+Pour Flask spécifiquement, inclure aussi :
+- Session cookie non sécurisée (SECRET_KEY faible)
+- Mode DEBUG actif en production (Werkzeug debugger)
+- CSRF absent sur formulaires (si Flask-WTF absent)
+- Jinja2 template injection (SSTI)""",
+
+            "django": """
+Pour Django spécifiquement, inclure aussi :
+- DEBUG=True en production (settings.py)
+- CSRF token manquant sur endpoints POST
+- SQL injection via ORM mal utilisé (extra(), raw())
+- Admin Django exposé (/admin/) sans restriction IP""",
+
+            "starlette": """
+Pour Starlette spécifiquement, inclure aussi :
+- Middleware CORS mal configuré
+- Routes non protégées par dépendances auth""",
+
+            "generic": "",
+        }
+        fw_checks = FRAMEWORK_CHECKS_CONTEXT.get(self.framework, "")
+
+        user_prompt = f"""Application cible : {self.base_url}
+Framework détecté : {framework_ctx}
+Description : {app_description or f'API {framework_ctx}'}
+
+Génère un plan d'audit de sécurité OWASP complet et CIBLÉ 
+pour ce framework spécifique.
+
+IMPORTANT : Les endpoints, payloads et vérifications doivent être
+adaptés à {framework_ctx}. Ne pas générer de checks Flask si le
+framework est FastAPI, et vice-versa.
+{fw_checks}
+
+Les endpoints de test doivent être réalistes pour ce type d'API.
 Minimum 15 checks, maximum 30."""
 
         full_prompt = f"{SECURITY_SYSTEM_PROMPT}\n\n{user_prompt}"

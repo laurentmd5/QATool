@@ -14,7 +14,7 @@ Tu dois analyser les vulnérabilités détectées et générer des patches de co
 
 Quand tu reçois une vulnérabilité (endpoint, type, description, payload), tu dois:
 1. Identifier la cause racine (validation absente, injection, auth cassée, etc.)
-2. Proposer un code corrigé pour la fonction concernée (Flask, Django)
+2. Proposer un code corrigé pour la fonction concernée — UNIQUEMENT dans le framework spécifié
 3. Expliquer le problème ET la solution
 4. Inclure les meilleures pratiques de sécurité
 
@@ -25,42 +25,22 @@ Format de réponse STRICT (JSON uniquement, sans markdown):
   "severity": "CRITICAL",
   "endpoint": "/admin",
   "root_cause": "Pas de vérification de rôle utilisateur",
-  "affected_code": '''
-    @app.route('/admin')
-    def admin_panel():
-        return render_template('admin.html')  # ❌ Pas d'authentification
-  ''',
-  "fixed_code": '''
-    from flask import session, abort
-    from functools import wraps
-    
-    def admin_required(f):
-        @wraps(f)
-        def wrapper(*args, **kwargs):
-            if not session.get('user_id') or session.get('role') != 'admin':
-                abort(403)  # Forbidden
-            return f(*args, **kwargs)
-        return wrapper
-    
-    @app.route('/admin')
-    @admin_required
-    def admin_panel():
-        return render_template('admin.html')  # ✅ Protégé
-  ''',
-  "explanation": "Ajouter un décorateur pour vérifier [description détaillée]",
-  "test_case": "Tenter d'accéder à /admin sans token admin — doit retourner 403",
-  "references": ["OWASP A01:2021", "Flask Security Best Practices"]
+  "affected_code": "Code vulnérable ici",
+  "fixed_code": "Code sécurisé ici",
+  "explanation": "Explication détaillée de la correction",
+  "test_case": "Comment tester la correction",
+  "references": ["OWASP A01:2021", "Best Practices"]
 }
 
-Sois pragmatique: génère des solutions réalistes et directement applicables.
-Pour les injections SQL: utiliser des paramètres bindés.
-Pour l'auth: utiliser JWT tokens ou sessions securisées.
-Pour les accès: implémenter RBAC/ABAC.
-Pour les données sensibles: chiffrement + validation stricte.
+RÈGLE ABSOLUE : Génère du code UNIQUEMENT dans le framework spécifié.
+- Si framework = fastapi  → Utilise SlowAPI, python-jose, Pydantic validators
+- Si framework = flask    → Utilise Flask-Limiter, flask_jwt_extended, @login_required
+- Si framework = django   → Utilise django-ratelimit, djangorestframework, @permission_classes
+- Si framework = generic  → Patterns REST agnostiques, pseudocode
 
-Respecte les patterns du framework (Flask @app.route, Django django.http, etc).
+Ne JAMAIS mélanger les patterns de frameworks différents.
 Inclus les imports manquants.
-"""
+Sois pragmatique: génère des solutions réalistes et directement applicables."""
 
 
 class FixAdvisor:
@@ -126,16 +106,63 @@ class FixAdvisor:
 
         client = self._get_client()
 
+        # Templates d'exemples par framework
+        FRAMEWORK_EXAMPLES = {
+            "fastapi": """
+Exemple pattern FastAPI correct pour rate limiting :
+    from slowapi import Limiter
+    from slowapi.util import get_remote_address
+    limiter = Limiter(key_func=get_remote_address)
+    @app.get("/login")
+    @limiter.limit("5/minute")
+    async def login(request: Request): ...
+
+Exemple JWT FastAPI (python-jose) :
+    from jose import jwt, JWTError
+    algorithms=["HS256"]  # Toujours spécifier l'algorithme !""",
+
+            "flask": """
+Exemple pattern Flask correct pour rate limiting :
+    from flask_limiter import Limiter
+    limiter = Limiter(app, key_func=get_remote_address)
+    @app.route('/login', methods=['POST'])
+    @limiter.limit("5 per minute")
+    def login(): ...
+
+Exemple JWT Flask (flask_jwt_extended) :
+    from flask_jwt_extended import jwt_required, get_jwt_identity""",
+
+            "django": """
+Exemple pattern Django correct pour rate limiting :
+    from django_ratelimit.decorators import ratelimit
+    @ratelimit(key='ip', rate='5/m', block=True)
+    def login(request): ...
+
+Exemple auth Django REST Framework :
+    from rest_framework.permissions import IsAuthenticated
+    permission_classes = [IsAuthenticated]""",
+
+            "generic": "Utilise des patterns REST agnostiques avec pseudocode clair.",
+        }
+        fw_example = FRAMEWORK_EXAMPLES.get(app_framework, FRAMEWORK_EXAMPLES["generic"])
+
         user_prompt = f"""
 Analyser cette vulnérabilité et générer une correction:
 
-Framework: {app_framework}
-Application: {app_description}
-Endpoint: {vuln.get('endpoint', '?')}
-Vulnérabilité: {vuln.get('name', vuln.get('description', ''))}
-Sévérité: {vuln.get('severity', '?')}
-Message: {vuln.get('message', '')}
-Détails: {vuln.get('vuln_details', '')}
+Framework CIBLE : {app_framework.upper()}
+Application : {app_description or f'API {app_framework}'}
+Endpoint : {vuln.get('endpoint', '?')}
+Vulnérabilité : {vuln.get('name', vuln.get('description', ''))}
+Sévérité : {vuln.get('severity', '?')}
+Message : {vuln.get('message', '')}
+Détails : {vuln.get('vuln_details', '')}
+
+IMPORTANT : Génère du code UNIQUEMENT en {app_framework.upper()}.
+Ne pas utiliser Flask si le framework est FastAPI.
+Ne pas utiliser Django si le framework est Flask.
+
+Patterns de référence pour {app_framework} :
+{fw_example}
 
 Génère le JSON de fix sous le format spécifié.
 """

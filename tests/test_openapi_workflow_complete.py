@@ -619,6 +619,47 @@ class TestMultipleAPIsCompatibility:
         print("\n✅ MULTI-API COMPATIBILITY: SUCCESS!" + "\n")
 
 
+def test_auto_discover_non_extension_schema_url(monkeypatch):
+    """Auto-discover should parse schema endpoints without .json/.yaml extension."""
+    from core.openapi_parser import OpenAPIParser
+    openapi_payload = {
+        "openapi": "3.0.0",
+        "info": {"title": "Django API", "version": "1.0.0"},
+        "paths": {}
+    }
+
+    import requests
+
+    class DummyResponse:
+        def __init__(self, status_code, json_data=None, text_data=None):
+            self.status_code = status_code
+            self._json_data = json_data
+            self.text = text_data
+
+        def json(self):
+            if self._json_data is None:
+                raise ValueError("No JSON")
+            return self._json_data
+
+        def raise_for_status(self):
+            if self.status_code >= 400:
+                raise requests.exceptions.HTTPError(response=self)
+
+    def fake_get(url, timeout):
+        if url.endswith("/api/schema/"):
+            return DummyResponse(200, json_data=openapi_payload, text_data=json.dumps(openapi_payload))
+        # Retourner 404 pour tous les autres URLs standard
+        return DummyResponse(404)
+
+    monkeypatch.setattr('core.openapi_parser.requests.get', fake_get)
+
+    parser = OpenAPIParser("http://localhost:8000")
+    discovered = parser.auto_discover()
+    assert discovered == "/api/schema/"
+    assert parser._spec == openapi_payload
+
+
+
 class TestErrorHandling:
     """Tests de gestion d'erreurs"""
     
