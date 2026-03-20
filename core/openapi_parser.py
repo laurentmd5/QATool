@@ -690,6 +690,19 @@ class OpenAPIParser:
                 if expected_type == "object":
                     expected_keys = response_schema.get("required", [])
             
+            # ─ FIX: Endpoints singleton (/me/, /profile/, /self/, /current/) ────
+            # retournent un objet unique, pas une liste paginée
+            # Ne pas attendre les clés de pagination (count, results)
+            is_singleton_endpoint = any(
+                seg in path.lower()
+                for seg in ['/me', '/profile', '/self', '/current']
+            )
+            if is_singleton_endpoint and expected_type == "object":
+                # Endpoints singleton retournent un objet, pas un array
+                # et n'ont pas count/results
+                expected_keys = []
+                expected_type = "object"  # Garder l'objet, mais pas de keys requises
+            
             # ─ GÉNÉRER UNE SEULE ÉTAPE AUTONOME (pas REQUEST + CHECK séparées) ──
             step_request = {
                 "step": step_num,
@@ -834,16 +847,19 @@ class OpenAPIParser:
         """
         Réordonne les steps en respectant les dépendances de ressources.
         
-        Règle : au sein d'une même ressource (même préfixe de path),
-        toujours dans cet ordre :
-          1. GET sans path param  (lecture liste)
-          2. POST sans path param (création — génère un ID dans le contexte)
-          3. GET avec path param  (lecture d'un item créé)
-          4. PUT/PATCH avec path param (modification)
-          5. DELETE avec path param (suppression — en dernier !)
+        Règles :
+        1. Au sein d'une même ressource (même préfixe de path),
+           toujours dans cet ordre :
+             - GET sans path param  (lecture liste)
+             - POST sans path param (création — génère un ID)
+             - GET avec path param  (lecture d'un item créé)
+             - PUT/PATCH avec path param (modification)
         
-        Entre ressources différentes : conserver l'ordre original de la spec
-        pour respecter les dépendances implicites documentées par l'auteur.
+        2. Entre ressources : conserver l'ordre de la spec
+        
+        3. **CRITIQUE** : Tous les DELETE à la FIN ABSOLUE du plan
+           car les DELETEs supprimaient des ressources dont dépendaient
+           les CREATEs suivants (ex: DELETE /calendars/ avant POST /events/)
         
         Args:
             steps: Liste des steps générées
@@ -856,7 +872,7 @@ class OpenAPIParser:
             'POST_REQUEST': 1,
             'PUT_REQUEST': 2,
             'PATCH_REQUEST': 2,
-            'DELETE_REQUEST': 10,  # Toujours en dernier
+            'DELETE_REQUEST': 10,  # Sera ignoré ici, géré séparément
         }
 
         def resource_base(endpoint: str) -> str:
@@ -896,13 +912,38 @@ class OpenAPIParser:
                 resource_order.append(base)
             resource_groups[base].append((i, step))
 
-        # Trier chaque groupe indépendamment
+        # Trier chaque groupe indépendamment, EXCLUANT les DELETE
         sorted_steps = []
+        delete_steps = []  # Stocker tous les DELETE pour la fin
+        
         for base in resource_order:
             group = resource_groups[base]
-            group.sort(key=step_sort_key)
-            sorted_steps.extend([step for _, step in group])
-
+            
+            # Séparer les DELETE des autres dans ce groupe
+            non_delete_group = []
+            group_delete_steps = []
+            
+            for orig_idx, step in group:
+                if step.get('action') == 'DELETE_REQUEST':
+                    group_delete_steps.append((orig_idx, step))
+                else:
+                    non_delete_group.append((orig_idx, step))
+            
+            # Trier le groupe sans les DELETE
+            non_delete_group.sort(key=step_sort_key)
+            sorted_steps.extend([step for _, step in non_delete_group])
+            
+            # Ajouter les DELETE du groupe à la liste globale des DELETE
+            delete_steps.extend(group_delete_steps)
+        
+        # Ajouter TOUS les DELETE à la fin (dans l'ordre original)
+        delete_steps.sort(key=step_sort_key)
+        sorted_steps.extend([step for _, step in delete_steps])
+        
+        # ─ Renuméroter les steps après tri ─────────────────────────────
+        for i, step in enumerate(sorted_steps, 1):
+            step['step'] = i
+        
         return sorted_steps
     
     def _generate_test_data(self, schema: Dict[str, Any], max_depth: int = 5, visited_refs: set = None) -> Any:

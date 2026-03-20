@@ -146,19 +146,34 @@ class ContextStore:
         
         return f"{singular}_id"
 
-    def resolve(self, endpoint: str) -> str:
+    def resolve(self, endpoint: str, hint_endpoint: str = None) -> str:
         """
         Résout les path params depuis le contexte capturé.
-        Stratégie de fallback intelligente et généraliste.
+        Stratégie de fallback intelligente avec dérivation du param_name.
         
-        Exemple : {author_id} → cherche d'abord 'author_id',
-                  puis 'author', puis 'id', puis première valeur numérique du store
+        Exemple : /api/calendar/recurrence-rules/{id}/ 
+                  → détecte que {id} = recurrence_rule_id
+                  → cherche d'abord 'recurrence_rule_id' dans le store
+        
+        Args:
+            endpoint: Endpoint avec path params (ex: /api/calendars/{id}/)
+            hint_endpoint: Endpoint optionnel pour déduction du param_name
         """
         import re
+        source = hint_endpoint or endpoint
 
         def replace_param(match):
-            param = match.group(1)  # ex: "commercial_id", "user_id", "order_id"
+            param = match.group(1)  # ex: "id", "commercial_id", "user_id"
             param_lower = param.lower()
+            
+            # ═══ STRATÉGIE 0 (NOUVEAU) : Dériver le param_name depuis le path ═══
+            # Si param = 'id', dériver depuis le path avant le {id}
+            # /api/calendar/recurrence-rules/{id}/ → recurrence_rule_id
+            if param_lower == 'id' and source:
+                prefix = source.split('{')[0]  # ex: /api/calendar/recurrence-rules/
+                derived_param = self._endpoint_to_param_name(prefix)
+                if derived_param and derived_param in self._store:
+                    return str(self._store[derived_param])
             
             # Stratégie 1 : correspondance exacte
             if param in self._store:
@@ -284,36 +299,72 @@ class TestExecutor:
     def _resolve_body_fk(self, body: dict) -> dict:
         """
         Résout les champs FK dans un body JSON depuis le contexte capturé.
-        Généraliste : tout champ dont le nom finit par '_id' ou est 'id'
-        est candidat à la résolution depuis le ContextStore.
+        Généraliste : tout champ dont le nom finit par '_id' ou est 'id',
+        PLUS les strings UUID utilisées comme FKs.
         
-        Ex: {"commercial_id": 1, "client_id": 1} 
-        → {"commercial_id": 2, "client_id": 5}  (si capturés)
+        Ex: 
+          - {"calendar_id": 1} → {"calendar_id": 2} (contexte capturé)
+          - {"calendar": "550e8400-...", ...} → {"calendar": "real-uuid-...", ...}
         """
         if not isinstance(body, dict):
             return body
         
+        import re
+        UUID_PATTERN = re.compile(
+            r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+            re.IGNORECASE
+        )
+        STATIC_UUID = "550e8400-e29b-41d4-a716-446655440000"  # Placeholder connu
+        
         resolved = dict(body)
         for field_name, field_value in body.items():
             field_lower = field_name.lower()
-            # Candidat FK : champ entier dont le nom finit par _id ou est 'id'
-            if isinstance(field_value, int) and (
+            
+            # Candidat 1 : champ entier dont le nom finit par _id
+            is_fk_int = isinstance(field_value, int) and (
                 field_lower.endswith('_id') or 
                 field_lower == 'id' or
                 field_lower.endswith('id')
-            ):
+            )
+            
+            # Candidat 2 : UUID placeholder (statique) = FK à résoudre
+            is_fk_uuid_placeholder = (
+                isinstance(field_value, str) and
+                field_value == STATIC_UUID
+            )
+            
+            # Candidat 3 : UUID dans un champ qui ressemble à une FK
+            # Exclure les champs qui ne sont clairement pas des FKs
+            is_fk_name = (
+                isinstance(field_value, str) and
+                UUID_PATTERN.match(str(field_value)) and
+                not any(skip in field_lower for skip in ['url', 'email', 'color', 'timezone', 'description', 'title', 'name'])
+            )
+            
+            if is_fk_int or is_fk_uuid_placeholder or is_fk_name:
                 # Chercher dans le contexte
                 context_value = self.context.get(field_name)
                 if context_value is None:
-                    # Essayer sans _id
-                    base = field_lower.replace('_id', '')
-                    context_value = self.context.get(base) or self.context.get(f"{base}_id")
+                    # Essayer sans _id / singulariser
+                    base = field_lower.replace('_id', '').replace('_', '')
+                    context_value = (
+                        self.context.get(base) or
+                        self.context.get(f"{base}_id") or
+                        self.context.get(f"{base}s") or  # Essayer pluriel
+                        self.context.get('id')  # Fallback générique ultime
+                    )
                 
-                if context_value is not None:
-                    try:
-                        resolved[field_name] = int(context_value)
-                    except (ValueError, TypeError):
-                        pass  # Garder la valeur originale
+                if context_value is not None and context_value != field_value:
+                    # Remplacer la valeur
+                    if is_fk_int:
+                        # Garder type int si c'était int
+                        try:
+                            resolved[field_name] = int(context_value)
+                        except (ValueError, TypeError):
+                            resolved[field_name] = context_value
+                    else:
+                        # Garder type string si c'était string (UUID)
+                        resolved[field_name] = str(context_value)
         
         return resolved
 
