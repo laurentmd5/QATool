@@ -491,6 +491,7 @@ def _build_sentinel_plan_from_spec(spec: dict, base_url: str, auth_routes: Optio
     Construit un plan de surveillance STABLE depuis la spec OpenAPI.
     UN step GET par endpoint — pas de Gemini, pas d'hallucination.
     Plan identique à chaque exécution → comparaison baseline fiable.
+    Applicque déduplication pour éviter les doublons (specs DRF).
     """
     import re
     
@@ -506,7 +507,35 @@ def _build_sentinel_plan_from_spec(spec: dict, base_url: str, auth_routes: Optio
             if r:
                 auth_paths.add(r['path'].lower())
     
+    # Déduplication: normaliser les paths pour éviter les doublons /api/... ET /...
+    seen_paths = set()
+    normalized_to_paths = {}  # normalized → original path
+    
+    for path in paths.keys():
+        # Normaliser le path pour comparaison
+        normalized = path
+        for prefix in ['/api/v1', '/api/v2', '/api', '/v1', '/v2']:
+            if path.startswith(prefix + '/'):
+                normalized = path[len(prefix):]
+                break
+        
+        # Garder la version /api/ si plusieurs candidates
+        if normalized not in normalized_to_paths:
+            normalized_to_paths[normalized] = path
+        else:
+            # Comparer: préférer la version avec /api/
+            existing = normalized_to_paths[normalized]
+            if '/api/' in path and '/api/' not in existing:
+                normalized_to_paths[normalized] = path
+    
+    # Reconstruire la liste des paths à traiter (doublons supprimés)
+    paths_to_process = set(normalized_to_paths.values())
+    
     for path, methods in paths.items():
+        # Skipper si ce path a été dédupliqué
+        if path not in paths_to_process:
+            continue
+        
         for method, operation in methods.items():
             if method.upper() not in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
                 continue
@@ -1105,6 +1134,14 @@ def run_openapi():
                                 except Exception as inject_err:
                                     # _inject_bearer_token() déjà appelé par _try_auth_once() — fallback OK
                                     pass
+                            else:
+                                # Auth failed — log explicit error details
+                                error_detail = auth_result.get('error', 'Raison inconnue')
+                                login_path = auth_routes.get('login', {}).get('path', '/auth/token/')
+                                yield sse_event({
+                                    "type": "auth_warning",
+                                    "message": f"⚠️ Login échoué ({login_path}): {error_detail}"
+                                })
                         except Exception as auth_err:
                             yield sse_event({
                                 "type": "auth_warning",

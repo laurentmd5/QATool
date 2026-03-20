@@ -405,7 +405,13 @@ RÈGLES ABSOLUES :
 5. Pour password : minimum 8 chars, au moins 1 majuscule, 1 chiffre
 6. Pour les enums : utiliser UNE valeur de la liste fournie
 7. JAMAIS de valeurs comme "string", "xxx", "test", "123", null
-8. Les champs NON REQUIS peuvent être omis si risque de validation
+8. Si le schéma contient un champ de CONFIRMATION PASSWORD
+   (password_confirm, confirm_password, password2, re_password,
+   password_repeat, retype_password ou similaire), sa valeur
+   DOIT être IDENTIQUE au champ password principal.
+   Exemple : {"password": "Test123!", "password_confirm": "Test123!"}
+   JAMAIS laisser ce champ vide ou différent du password.
+9. Les champs NON REQUIS peuvent être omis si risque de validation
 
 Réponds UNIQUEMENT avec ce JSON (sans markdown) :
 {{
@@ -472,36 +478,57 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
         register_body = {}
         
         for fname, finfo in register_fields.items():
-            if not finfo.get('required', False):
-                continue
-            register_body[fname] = self._generate_field_value(
-                fname, finfo, identifier_type, identifier_value,
-                password_value, suffix, is_register=True
-            )
+            fl = fname.lower()
+            
+            # Inclure TOUS les champs:
+            # 1. Les champs marqués comme requis
+            # 2. Les champs de password/confirmation (toujours nécessaires pour auth)
+            # 3. Les champs identifiant (email/username/phone)
+            is_required = finfo.get('required', False)
+            is_password = any(p in fl for p in ['password', 'pass', 'pwd', 'passwd', 'confirm'])
+            is_identifier = any(p in fl for p in ['email', 'username', 'login', 'phone', 'tel', 'mobile'])
+            
+            if is_required or is_password or is_identifier:
+                register_body[fname] = self._generate_field_value(
+                    fname, finfo, identifier_type, identifier_value,
+                    password_value, suffix, is_register=True
+                )
+        
+        # IMPORTANT: Ajouter password et password_confirm même si la spec ne les contient pas
+        # (les specs d'authentification utilisent souvent le schema de RESPONSE, pas REQUEST)
+        if 'password' not in register_body:
+            register_body['password'] = password_value
+        
+        if 'password_confirm' not in register_body:
+            register_body['password_confirm'] = password_value
         
         # Construire login_body en réutilisant les MÊMES valeurs
         login_fields = api_model.get('login_fields', {})
         login_body = {}
         
         for fname, finfo in login_fields.items():
-            if not finfo.get('required', False):
-                continue
-            
             fl = fname.lower()
+            
+            # Inclure TOUS les champs:
+            # 1. Les champs marqués comme requis
+            # 2. Les champs de password (toujours nécessaires pour auth)
+            # 3. Les champs identifiant (email/username/phone)
+            is_required = finfo.get('required', False)
+            is_password = any(p in fl for p in ['password', 'pass', 'pwd', 'passwd'])
             is_identifier = any(p in fl for p in
                 ['phone', 'tel', 'mobile', 'email', 'mail', 'username', 'login', 'user_name'])
-            is_password = any(p in fl for p in ['password', 'pass', 'pwd', 'passwd'])
             
-            if is_identifier:
-                # Réutiliser la MÊME valeur que dans register_body
-                login_body[fname] = register_body.get(identifier_field,
-                    register_body.get(fname, identifier_value))
-            elif is_password:
-                login_body[fname] = password_value
-            else:
-                login_body[fname] = register_body.get(fname,
-                    self._generate_field_value(fname, finfo, identifier_type,
-                        identifier_value, password_value, suffix))
+            if is_required or is_password or is_identifier:
+                if is_identifier:
+                    # Réutiliser la MÊME valeur que dans register_body
+                    login_body[fname] = register_body.get(identifier_field,
+                        register_body.get(fname, identifier_value))
+                elif is_password:
+                    login_body[fname] = password_value
+                else:
+                    login_body[fname] = register_body.get(fname,
+                        self._generate_field_value(fname, finfo, identifier_type,
+                            identifier_value, password_value, suffix))
         
         return {
             'register_body': register_body,
@@ -531,6 +558,16 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
         # Enum → première valeur
         if enum:
             return enum[0]
+        
+        # Détection des champs de confirmation password (priorité haute)
+        # Exemples : password_confirm, confirm_password, password2, password_repeat, re_password, retype_password
+        CONFIRM_PATTERNS = [
+            'confirm', 'confirmation', 'repeat', 'retype',
+            'password2', 're_password', '_confirm', '_verify'
+        ]
+        if any(p in fl for p in CONFIRM_PATTERNS) and 'password' in fl:
+            # C'est un champ de confirmation → retourner la même valeur que le password principal
+            return password_value
         
         # Types spéciaux par format OpenAPI
         if fmt == 'email' or 'email' in fl or 'mail' in fl:
@@ -594,6 +631,7 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
         """
         Vérifie que login_body utilise les MÊMES valeurs d'identifiant
         que register_body. Corrige si Gemini a généré des valeurs différentes.
+        Vérifie aussi que les champs de confirmation password correspondent.
         """
         reg = data.get('register_body', {})
         log = data.get('login_body', {})
@@ -605,6 +643,10 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
         IDENTIFIER_PATTERNS = ['phone', 'tel', 'mobile', 'email', 'mail',
                                'username', 'login', 'user_name']
         PASSWORD_PATTERNS = ['password', 'pass', 'pwd', 'passwd']
+        CONFIRM_PATTERNS = [
+            'confirm', 'confirmation', 'repeat', 'retype',
+            'password2', 're_password', '_confirm', '_verify'
+        ]
         
         for lfield in list(log.keys()):
             lfl = lfield.lower()
@@ -636,6 +678,27 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
                             log[lfield] = rvalue
                         break
         
+        # Vérifier et corriger les champs de confirmation dans register_body
+        password_value = None
+        # Trouver la valeur du password dans register_body
+        for field, value in reg.items():
+            fl = field.lower()
+            if any(p in fl for p in PASSWORD_PATTERNS):
+                # S'assurer que ce n'est pas un champ confirm
+                if not any(cp in fl for cp in CONFIRM_PATTERNS):
+                    password_value = value
+                    break
+        
+        # S'assurer que tous les champs confirm ont la même valeur que le password
+        if password_value:
+            for field in list(reg.keys()):
+                fl = field.lower()
+                if (any(p in fl for p in CONFIRM_PATTERNS) and
+                        ('password' in fl or 'pass' in fl)):
+                    if reg[field] != password_value:
+                        reg[field] = password_value
+        
+        data['register_body'] = reg
         data['login_body'] = log
         return data
 

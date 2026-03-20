@@ -159,6 +159,23 @@ class OpenAPIParser:
         self._spec: Optional[Dict[str, Any]] = None
         self._spec_version: str = "3.0"  # "2.0" ou "3.0"
     
+    def _get_base_path(self) -> str:
+        """
+        Retourne le basePath Swagger 2.0 normalisé.
+        
+        Swagger 2.0 sépare basePath + paths :
+          basePath = "/api"
+          paths = {"/calendar/events/": ...}
+          → URL réelle = /api/calendar/events/
+        
+        OpenAPI 3.0 n'a pas de basePath (utilise servers[].url).
+        """
+        if self._spec_version == "2.0":
+            base = self._spec.get("basePath", "") if self._spec else ""
+            if base and base != "/":
+                return base.rstrip("/")
+        return ""
+    
     # ── Chargement ────────────────────────────────────────────────────────────
     
     def load(self, spec_url: str) -> Dict[str, Any]:
@@ -442,6 +459,7 @@ class OpenAPIParser:
         
         endpoints = []
         paths = self._spec.get("paths", {})
+        base_path = self._get_base_path()
         
         for path, path_item in paths.items():
             for method_name in ["get", "post", "put", "delete", "patch", "head", "options"]:
@@ -465,7 +483,7 @@ class OpenAPIParser:
                 for sec_req in op_security:
                     security_schemes.extend(sec_req.keys())
                 
-                # Request body
+                # Request body (support both OpenAPI 3.0 and Swagger 2.0)
                 request_body = None
                 if self._spec_version == "3.0":
                     rb = operation.get("requestBody", {})
@@ -482,19 +500,26 @@ class OpenAPIParser:
                     # Paramètres de type "body"
                     for param in parameters:
                         if param.get("in") == "body":
+                            schema = param.get("schema", {})
+                            # Résoudre $ref si nécessaire
+                            if "$ref" in schema:
+                                schema = self._resolve_ref(schema["$ref"])
                             request_body = {
                                 "content_type": "application/json",
                                 "required": param.get("required", False),
-                                "schema": param.get("schema", {})
+                                "schema": schema
                             }
                             break
                 
                 # Responses
                 responses = operation.get("responses", {})
                 
+                # Apply basePath to the path
+                full_path = base_path + path if base_path else path
+                
                 endpoints.append({
                     "method": method_name.upper(),
-                    "path": path,
+                    "path": full_path,
                     "operation_id": operation.get("operationId", f"{method_name}_{path.replace('/', '_')}"),
                     "summary": operation.get("summary", ""),
                     "description": operation.get("description", ""),
@@ -508,6 +533,70 @@ class OpenAPIParser:
                 })
         
         return endpoints
+    
+    def _deduplicate_endpoints(self, endpoints: list) -> list:
+        """
+        Supprime les endpoints dupliqués dans une spec DRF.
+        
+        Stratégie corrigée (deux passages):
+          1. Premier passage: collecter tous les paths /api/... (versions canoniques)
+          2. Deuxième passage: itérer tous les endpoints, préférer /api/ si elle existe
+        
+        Exemple DRF dupliqué :
+          /api/calendar/events/   ← TOUJOURS GARDER (plus spécifique)
+          /calendar/events/       ← IGNORER (doublon sans préfixe)
+        
+        Args:
+            endpoints: Liste des endpoints extraits de la spec
+            
+        Returns:
+            list: Endpoints dédupliqués (sans doublons)
+        """
+        # PASSAGE 1: Collecter tous les chemins /api/... en clés normalisées
+        api_paths = {}  # key (normalized) → endpoint avec /api/
+        for ep in endpoints:
+            if '/api/' in ep['path']:
+                normalized = ep['path']
+                # Normaliser : retirer les préfixes /api/vX pour comparaison
+                for prefix in ['/api/v1', '/api/v2', '/api']:
+                    if ep['path'].startswith(prefix + '/'):
+                        normalized = ep['path'][len(prefix):]
+                        break
+                
+                key = f"{ep['method']}:{normalized}"
+                api_paths[key] = ep  # Mémoriser cette version /api/
+        
+        # PASSAGE 2: Itérer tous les endpoints, préférer /api/ quand disponible
+        result = []
+        seen = set()  # Track normalized keys déjà traités
+        
+        for ep in endpoints:
+            path = ep['path']
+            method = ep['method']
+            
+            # Normaliser pour comparaison
+            normalized = path
+            for prefix in ['/api/v1', '/api/v2', '/api', '/v1', '/v2']:
+                if path.startswith(prefix + '/'):
+                    normalized = path[len(prefix):]
+                    break
+            
+            key = f"{method}:{normalized}"
+            
+            # Skip si déjà vu cette clé normalisée
+            if key in seen:
+                continue
+            
+            seen.add(key)
+            
+            # Préférer la version /api/ si elle existe
+            if key in api_paths:
+                result.append(api_paths[key])
+            else:
+                # Pas de version /api/, utiliser celle-ci
+                result.append(ep)
+        
+        return result
     
     # ── Génération du plan de test ────────────────────────────────────────────
     
@@ -543,6 +632,15 @@ class OpenAPIParser:
         
         info = self.get_info()
         endpoints = self.list_endpoints()
+        
+        # Déduplication (specs DRF qui exposent /api/... ET /...)
+        original_count = len(endpoints)
+        endpoints = self._deduplicate_endpoints(endpoints)
+        if len(endpoints) < original_count:
+            deduplicated = original_count - len(endpoints)
+            # Log optionnel pour diagnostic
+            print(f"[OpenAPIParser] Déduplication: {original_count} → {len(endpoints)} endpoints ({deduplicated} doublons supprimés)")
+        
         steps = []
         step_num = 1
         
@@ -1040,6 +1138,21 @@ class OpenAPIParser:
         
         # Analyser les routes register et login
         auth_routes = self.detect_auth_routes(spec)
+        base_path = self._get_base_path()
+        
+        # Helper to get operation from full path (including basePath)
+        def get_op_from_path(full_path: str, method: str) -> dict:
+            """Résout un path complet (avec basePath) vers l'opération dans la spec."""
+            # Essayer d'abord le path complet
+            op = paths.get(full_path, {}).get(method, {})
+            if op:
+                return op
+            # Essayer sans basePath
+            if base_path and full_path.startswith(base_path):
+                raw_path = full_path[len(base_path):]
+                op = paths.get(raw_path, {}).get(method, {})
+                return op
+            return {}
         
         for route_type in ('register', 'login'):
             route = auth_routes.get(route_type)
@@ -1048,13 +1161,23 @@ class OpenAPIParser:
             
             path = route['path']
             method = route['method'].lower()
-            op = paths.get(path, {}).get(method, {})
+            op = get_op_from_path(path, method)
             
             try:
-                body_schema = (op.get('requestBody', {})
-                                 .get('content', {})
-                                 .get('application/json', {})
-                                 .get('schema', {}))
+                # Support both OpenAPI 3.0 and Swagger 2.0
+                if 'requestBody' in op:
+                    body_schema = (op.get('requestBody', {})
+                                     .get('content', {})
+                                     .get('application/json', {})
+                                     .get('schema', {}))
+                else:
+                    # Swagger 2.0 — paramètre in:body
+                    body_schema = {}
+                    for param in op.get('parameters', []):
+                        if param.get('in') == 'body':
+                            body_schema = param.get('schema', {})
+                            break
+                
                 resolved = resolve_ref(body_schema)
                 properties = resolved.get('properties', {})
                 required = resolved.get('required', [])
@@ -1101,12 +1224,50 @@ class OpenAPIParser:
                 if 'password' in fl or 'passwd' in fl or 'pwd' in fl:
                     model['password_field'] = fname
         
+        # ── SOURCE DE VÉRITÉ : login_fields définit l'identifiant réel ──────────
+        # Register peut avoir email + username + phone → trop d'info
+        # Login n'a QUE l'identifiant utilisé → priorité absolue
+        login_fields = model.get('login_fields', {})
+        if login_fields:
+            # Priorité : phone > username > email (dans les champs login)
+            # Exclure les champs password de la détection
+            PASSWORD_PATTERNS = ['password', 'passwd', 'pwd', 'pass']
+            
+            detected_from_login = None
+            
+            for fname in login_fields:
+                fl = fname.lower()
+                # Ignorer les champs password
+                if any(p in fl for p in PASSWORD_PATTERNS):
+                    continue
+                
+                if any(p in fl for p in ['phone', 'tel', 'mobile']):
+                    model['identifier_type'] = 'phone'
+                    model['identifier_field'] = fname
+                    detected_from_login = fname
+                    break
+                elif any(p in fl for p in ['username', 'user_name', 'login']):
+                    model['identifier_type'] = 'username'
+                    model['identifier_field'] = fname
+                    detected_from_login = fname
+                    break
+                elif any(p in fl for p in ['email', 'mail']):
+                    model['identifier_type'] = 'email'
+                    model['identifier_field'] = fname
+                    detected_from_login = fname
+                    # Ne pas break → username peut venir après email
+                elif detected_from_login is None:
+                    # Champ inconnu non-password → c'est probablement l'identifiant
+                    model['identifier_field'] = fname
+                    model['identifier_type'] = 'unknown'
+                    detected_from_login = fname
+        
         # Analyser la réponse de login pour trouver le token
         login_route = auth_routes.get('login')
         if login_route:
             path = login_route['path']
             method = login_route['method'].lower()
-            op = paths.get(path, {}).get(method, {})
+            op = get_op_from_path(path, method)
             responses = op.get('responses', {})
             
             for status_code in ('200', '201'):
@@ -1165,13 +1326,19 @@ class OpenAPIParser:
         ]
         login_patterns = [
             'login', 'signin', 'sign-in', 'sign_in',
-            'token', 'authenticate', 'connexion', 'auth'
+            'token', 'authenticate', 'connexion', 'auth',
+            'obtain',         # simplejwt: obtain_pair
+            'token/obtain',   # variante explicite
+            'jwt/create',     # djoser variant
         ]
         refresh_patterns = [
-            'refresh', 'refresh_token', 'refreshtoken', 'token/refresh'
+            'refresh', 'refresh_token', 'refreshtoken',
+            'token/refresh', 'token/refresh/',  # avec trailing slash
+            'jwt/refresh',    # djoser variant
         ]
 
         paths = spec.get('paths', {})
+        base_path = self._get_base_path()
 
         for path, methods in paths.items():
             path_lower = path.lower()
@@ -1189,28 +1356,49 @@ class OpenAPIParser:
                 # Détecter register (POST uniquement)
                 if method.upper() == 'POST' and auth_routes['register'] is None:
                     if any(p in search_text for p in register_patterns):
+                        full_path = base_path + path if base_path else path
                         auth_routes['register'] = {
-                            'path':   path,
+                            'path':   full_path,
                             'method': method.upper(),
                             'schema': self._extract_request_schema(operation, spec)
                         }
 
-                # Détecter login (POST uniquement)
-                if method.upper() == 'POST' and auth_routes['login'] is None:
-                    # Éviter de confondre avec register
-                    if (any(p in search_text for p in login_patterns) and
-                        not any(p in search_text for p in register_patterns)):
-                        auth_routes['login'] = {
-                            'path':   path,
-                            'method': method.upper(),
-                            'schema': self._extract_request_schema(operation, spec)
-                        }
-
-                # Détecter refresh
+                # ÉTAPE 1 : Détecter refresh AVANT login (priorité haute)
+                # Stratégie smarte: check le PATH en priorité pour éviter confusion
+                # /auth/token/refresh/ → refresh
+                # /auth/token/          → login (même si 'refresh' dans summary)
                 if method.upper() == 'POST' and auth_routes['refresh'] is None:
-                    if any(p in search_text for p in refresh_patterns):
+                    # Vérifier le PATH en priorité (plus fiable)
+                    is_refresh_path = any(
+                        p in path_lower for p in ['token/refresh', 'refresh_token', 'jwt/refresh']
+                    )
+                    # Si pas dans le path, vérifier dans search_text pour autres patterns
+                    if not is_refresh_path:
+                        is_refresh_path = any(p in search_text for p in ['refresh_token', 'refreshtoken'])
+                    
+                    if is_refresh_path:
+                        full_path = base_path + path if base_path else path
                         auth_routes['refresh'] = {
-                            'path':   path,
+                            'path':   full_path,
+                            'method': method.upper(),
+                            'schema': self._extract_request_schema(operation, spec)
+                        }
+                        continue  # Ne pas évaluer comme login
+
+                # ÉTAPE 2 : Détecter login (seulement si pas refresh)
+                if method.upper() == 'POST' and auth_routes['login'] is None:
+                    # Vérifier d'abord que ce n'est pas refresh
+                    is_refresh_path = any(
+                        p in path_lower for p in ['token/refresh', 'refresh_token', 'jwt/refresh']
+                    )
+                    
+                    # Éviter de confondre avec register ET vérifier que ce n'est pas refresh
+                    if (any(p in search_text for p in login_patterns) and
+                        not any(p in search_text for p in register_patterns) and
+                        not is_refresh_path):
+                        full_path = base_path + path if base_path else path
+                        auth_routes['login'] = {
+                            'path':   full_path,
                             'method': method.upper(),
                             'schema': self._extract_request_schema(operation, spec)
                         }
@@ -1220,34 +1408,59 @@ class OpenAPIParser:
     def _extract_request_schema(self, operation: Dict[str, Any], spec: Dict[str, Any]) -> Dict[str, Any]:
         """
         Extrait le schéma du body de requête depuis une opération OpenAPI.
+        Supporte OpenAPI 3.0 (requestBody) et Swagger 2.0 (parameters body).
         Résout les $ref si nécessaire.
         Retourne un dict {field_name: field_type} ou {} si absent.
         """
         try:
-            request_body = operation.get('requestBody', {})
-            content      = request_body.get('content', {})
-            json_content = content.get('application/json', {})
-            schema_ref   = json_content.get('schema', {})
-
-            # Résoudre les $ref
-            if '$ref' in schema_ref:
-                ref_path  = schema_ref['$ref'].lstrip('#/').split('/')
-                schema    = spec
+            schema_ref = {}
+            
+            # OpenAPI 3.0
+            if "requestBody" in operation:
+                request_body = operation.get("requestBody", {})
+                content = request_body.get("content", {})
+                json_content = content.get("application/json", {})
+                schema_ref = json_content.get("schema", {})
+            else:
+                # Swagger 2.0 — paramètre in:body
+                for param in operation.get("parameters", []):
+                    if param.get("in") == "body":
+                        schema_ref = param.get("schema", {})
+                        break
+            
+            # Résoudre $ref
+            if "$ref" in schema_ref:
+                ref_path = schema_ref["$ref"].lstrip("#/").split("/")
+                schema = spec
                 for part in ref_path:
                     schema = schema.get(part, {})
             else:
                 schema = schema_ref
-
-            properties = schema.get('properties', {})
-            required   = schema.get('required', [])
-
+            
+            # Résoudre allOf si présent
+            if "allOf" in schema:
+                merged_props = {}
+                merged_req = []
+                for sub in schema["allOf"]:
+                    if "$ref" in sub:
+                        ref_path = sub["$ref"].lstrip("#/").split("/")
+                        resolved = spec
+                        for part in ref_path:
+                            resolved = resolved.get(part, {})
+                        sub = resolved
+                    merged_props.update(sub.get("properties", {}))
+                    merged_req.extend(sub.get("required", []))
+                schema = {"properties": merged_props, "required": merged_req}
+            
+            properties = schema.get("properties", {})
+            required = schema.get("required", [])
+            
             return {
-                'properties': {k: v.get('type', 'string')
-                             for k, v in properties.items()},
-                'required':   required
+                "properties": {k: v.get("type", "string") for k, v in properties.items()},
+                "required": required
             }
         except Exception:
-            return {'properties': {}, 'required': []}
+            return {"properties": {}, "required": []}
 
     def detect_protected_routes(self, spec: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """

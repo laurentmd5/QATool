@@ -198,6 +198,14 @@ class ContextStore:
                 except (ValueError, TypeError):
                     continue
             
+            # Stratégie 6b : prendre n'importe quelle valeur non-vide du store (y compris les UUIDs)
+            # Important : les API modernes utilisent des UUIDs (550e8400-e29b-41d4-a716-...) pas entiers
+            # Fallback 6 ne peut pas les capturer (int("550e8400...") → ValueError)
+            # Cette stratégie retourne les UUIDs capturés au lieu de fallback à '1'
+            for key, value in self._store.items():
+                if value is not None and str(value).strip() not in ('', 'None'):
+                    return str(value)
+            
             # Fallback ultime : '1'
             return '1'
 
@@ -1022,7 +1030,8 @@ class TestExecutor:
             
             # Chercher le token
             token_keys = ['access_token', 'token', 'jwt', 'accessToken',
-                          'id_token', 'auth_token', 'bearer_token', 'Authorization']
+                          'id_token', 'auth_token', 'bearer_token', 'Authorization',
+                          'access']  # simplejwt returns {"access": "eyJ..."}
             token = None
             for key in token_keys:
                 if key in body:
@@ -1130,7 +1139,8 @@ class TestExecutor:
                 body = {}
             
             token_keys = ['access_token', 'token', 'jwt', 'accessToken',
-                          'id_token', 'auth_token', 'bearer_token']
+                          'id_token', 'auth_token', 'bearer_token',
+                          'access']  # simplejwt returns {"access": "eyJ..."}
             token = None
             for key in token_keys:
                 if key in body:
@@ -1183,7 +1193,8 @@ class TestExecutor:
                     body = response_body or {}
                 
                 token_keys = ['access_token', 'token', 'jwt', 'accessToken',
-                              'id_token', 'auth_token', 'bearer_token']
+                              'id_token', 'auth_token', 'bearer_token',
+                              'access']  # simplejwt returns {"access": "eyJ..."}
                 token = None
                 for key in token_keys:
                     if key in body:
