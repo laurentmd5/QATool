@@ -79,7 +79,7 @@ class ContextStore:
         
         # ✅ NOUVEAU : Capture depuis un tableau (liste d'objets)
         # Ex: GET /api/v1/users/commercials → [{id: 2, ...}, ...]
-        # Capturer le premier élément pour résoudre les {commercial_id} futurs
+       
         elif isinstance(response_json, list) and len(response_json) > 0:
             first_item = response_json[0]
             if isinstance(first_item, dict):
@@ -348,6 +348,7 @@ class TestExecutor:
                     # Essayer sans _id / singulariser
                     base = field_lower.replace('_id', '').replace('_', '')
                     context_value = (
+                        self.context.get(f"{field_lower}_id") or
                         self.context.get(base) or
                         self.context.get(f"{base}_id") or
                         self.context.get(f"{base}s") or  # Essayer pluriel
@@ -526,7 +527,13 @@ class TestExecutor:
         # Résoudre les champs FK dans le body depuis le contexte capturé
         if isinstance(data, dict):
             data = self._resolve_body_fk(data)
-        
+
+        # Filtrer les champs read-only (id, uuid, pk) des bodies POST
+        if method == 'POST' and isinstance(data, dict):
+            READ_ONLY_FIELDS = {'id', 'uuid', 'pk', 'created_at', 'updated_at', 
+                                'created_by_id', 'created_by', 'modified_at', 'modified_by'}
+            data = {k: v for k, v in data.items() if k.lower() not in READ_ONLY_FIELDS}
+
         # Skip propre pour les endpoints d'upload de fichier
         if step.get("skip_reason") == "multipart_file_upload":
             result.status = "SKIP"
@@ -816,10 +823,6 @@ class TestExecutor:
                         successes += 1
                     else:
                         errors += 1
-                if future.result():
-                    successes += 1
-                else:
-                    errors += 1
         
         total_duration = (time.time() - start_total) * 1000  # ms
         
@@ -1285,27 +1288,42 @@ class TestExecutor:
             'retry_existing' → l'utilisateur existe, tenter login direct
             'stop' → erreur non récupérable
         """
-        reg_status = result.get('register_status', 0)
+        reg_status = result.get('register_status')  # None si pas de route register
         login_result = result.get('login_result', {})
         login_status = login_result.get('response_status', 0) if login_result else 0
-        
-        # Utilisateur déjà existant → essayer login direct
+
+        # ── Pas de route register (None) → login direct ─────────────────────
+        if reg_status is None:
+            return 'retry_existing'
+
+        # ── User existe déjà → login direct ────────────────────────────────
         if reg_status == 409:
             return 'retry_existing'
-        
-        # Données invalides (400, 422) → régénérer
-        if reg_status in (400, 422) or login_status in (400, 422):
-            return 'retry_new_data'
-        
-        # Route inexistante (404) ou erreur serveur (500) → stop
-        if reg_status in (404, 500) or login_status in (404, 500):
+
+        # ── Route register absente → login direct ───────────────────────────
+        if reg_status == 404:
+            return 'retry_existing'
+
+        # ── Register → données invalides → essayer login quand même ────────
+        # (user peut déjà exister, ou register non requis)
+        if reg_status in (400, 422):
+            return 'retry_existing'
+
+        # ── Register → erreur serveur → stop ────────────────────────────────
+        if reg_status == 500:
             return 'stop'
-        
-        # Login 401 avec register OK → mauvais credentials → régénérer
+
+        # ── Login → erreurs spécifiques ─────────────────────────────────────
+        if login_status in (404, 500, 429):
+            return 'stop'
+
+        if login_status in (400, 422):
+            return 'retry_new_data'
+
+        # ── Register OK mais login raté → régénérer ─────────────────────────
         if reg_status in (200, 201) and login_status == 401:
             return 'retry_new_data'
-        
-        # Par défaut : réessayer
+
         return 'retry_new_data'
 
     def inject_token(self, token: str, auth_scheme: dict = None) -> dict:

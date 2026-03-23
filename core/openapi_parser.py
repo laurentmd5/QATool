@@ -468,8 +468,8 @@ class OpenAPIParser:
                 
                 operation = path_item[method_name]
                 
-                # Paramètres
-                parameters = operation.get("parameters", [])
+                # Fix Blocage 3: Create a COPY of parameters to avoid mutation
+                parameters = list(operation.get("parameters", []))
                 # Swagger 2.0: les params de path peuvent être au niveau path_item
                 if self._spec_version == "2.0":
                     parameters.extend(path_item.get("parameters", []))
@@ -880,6 +880,7 @@ class OpenAPIParser:
             /api/v1/users/{user_id} → /api/v1/users
             /api/v1/users/commercials → /api/v1/users
             /api/v1/users → /api/v1/users
+            /api/calendar/events/range/ → /api/calendar/events/range (preserve path for grouping)
             """
             parts = endpoint.rstrip('/').split('/')
             base_parts = []
@@ -1028,9 +1029,13 @@ class OpenAPIParser:
             properties = schema.get("properties", {})
             required = schema.get("required", [])
             
+            # Fix Blocage 1: Exclude read-only fields from generated test data
+            READ_ONLY_PROPS = {'id', 'uuid', 'pk', 'created_at', 'updated_at', 
+                               'created_by', 'created_by_id', 'modified_at', 'modified_by'}
+            
             # Générer les propriétés requises + un optionnel pour l'exemple
             for prop_name in list(required) + list(properties.keys())[:2]:
-                if prop_name in properties:
+                if prop_name in properties and prop_name.lower() not in READ_ONLY_PROPS:
                     result[prop_name] = self._generate_test_data(
                         properties[prop_name], max_depth - 1, visited_refs
                     )

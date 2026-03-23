@@ -2,7 +2,7 @@
 core/security_auditor.py
 Module d'audit de sécurité automatisé — OWASP Top 10 pour Flask/Django.
 Supporte deux modes:
-1. Audit guidé par Gemini (générationdynamique)
+1. Audit guidé par Gemini (génération dynamique)
 2. Audit v2 avec vrais tests OWASP (détection réelle)
 """
 
@@ -126,18 +126,21 @@ REAL_SECURITY_TESTS = {
             "name": "SQL Injection - Time-based",
             "payload": "1 AND SLEEP(5)--",
             "severity": "CRITICAL",
+            "detection_type": "timing",
             "detection": lambda resp_time: resp_time > 4000
         },
         {
             "name": "SQL Injection - Union-based",
             "payload": "1 UNION SELECT user(),database(),version()--",
             "severity": "CRITICAL",
+            "detection_type": "response",
             "detection": lambda resp: any(x in resp.lower() for x in ['mysql', 'mariadb', 'postgresql'])
         },
         {
             "name": "Command Injection",
             "payload": "; echo pwned > /tmp/test;",
             "severity": "CRITICAL",
+            "detection_type": "response",
             "detection": lambda resp: "pwned" in resp
         }
     ],
@@ -153,6 +156,7 @@ REAL_SECURITY_TESTS = {
             "name": "Weak Password Policy",
             "payloads": ["1", "123", "password", "admin"],
             "severity": "HIGH",
+            "detection_type": "response",
             "detection": lambda resp: resp.status_code == 200
         },
         {
@@ -339,6 +343,12 @@ class SecurityAuditor:
             "User-Agent": "QA-Gemini-Security-Audit/1.0",
         })
         self._audit_plan = None
+        self.login_endpoint = "/api/auth/login"  # Default fallback
+
+    def set_auth_routes(self, auth_routes: dict):
+        """Set authentication routes for security tests."""
+        if auth_routes and auth_routes.get('login'):
+            self.login_endpoint = auth_routes['login']['path']
 
     def generate_audit_plan(self, app_description: str = "") -> dict:
         """Génère un plan d'audit de sécurité via Gemini 3, adapté au framework détecté."""
@@ -428,27 +438,37 @@ Minimum 15 checks, maximum 30."""
         results = []
         all_checks = []
 
+        # Mapper OWASP ID → category key for framework filtering
+        category_map = {
+            "A01": "A01_broken_access",
+            "A02": "A02_crypto",
+            "A03": "A03_injection",
+            "A04": "A04_insecure_data",
+            "A05": "A05_misconfig",
+            "A06": "A06_vulnerable_components",
+            "A07": "A07_auth_failure",
+            "A08": "A08_software_integrity",
+            "A09": "A09_logging",
+            "A10": "A10_caching",
+        }
+
         for category in audit_plan.get("owasp_checks", []):
             for check_def in category.get("checks", []):
                 check_def["_category"] = category.get("category", "")
                 check_def["_owasp_id"] = category.get("id", "")
+                
+                # Fix Blocage 2: Filter checks by framework
+                owasp_id = category.get("id", "").strip()
+                category_key = category_map.get(owasp_id, owasp_id)
+                
+                # Check if this check applies to the current framework
+                if not is_applicable_to_framework(category_key, self.framework):
+                    continue  # Skip this check
+                
                 all_checks.append(check_def)
 
         total = len(all_checks)
         for i, check_def in enumerate(all_checks):
-            # Extract OWASP category ID (e.g., "A01" from "owasp_id" or first part of "check_id")
-            owasp_id = check_def.get("_owasp_id", "").strip()
-            
-            # Build category key for FRAMEWORK_CHECKS lookup (e.g., "A01_broken_access")
-            # For now, use OWASP ID as key — generic checks apply to all frameworks
-            # Framework-specific checks would be added with explicit keys
-            category_key = owasp_id  # e.g., "A01"
-            
-            # For generic OWASP checks, all frameworks are included
-            # Framework-specific filtering would require more detailed check_def
-            # For now, include all checks for all frameworks
-            # (filtering will be enhanced as framework-specific checks are added)
-            
             check = SecurityCheck(check_def)
             self._run_check(check)
             result = check.to_dict()
@@ -557,7 +577,8 @@ Minimum 15 checks, maximum 30."""
 
             # A07 — Authentication Failures
             if check.check_id.startswith("A07") or "auth" in check.name.lower():
-                login_url = urljoin(self.base_url, getattr(check, "login_endpoint", "/api/auth/login"))
+                # Fix Blocage 3: Use configured login endpoint
+                login_url = urljoin(self.base_url, self.login_endpoint)
                 blocked_after = 0
                 for i in range(6):
                     resp = self.session.post(login_url,
@@ -836,7 +857,7 @@ Minimum 15 checks, maximum 30."""
             resp = self.session.get(test_url, timeout=5)
             
             if "detection" in test_def:
-                if test_def["detection"](resp.text):
+                if test_def["detection"](resp):
                     return {"vulnerable": True}
             
             return None
@@ -868,6 +889,12 @@ class SecurityAuditorV2:
             "User-Agent": "QA-Gemini-Security-Audit-v2/1.0"
         })
         self.vulnerabilities: List[Dict] = []
+        self.login_endpoint = "/api/auth/login"  # Default fallback
+
+    def set_auth_routes(self, auth_routes: dict):
+        """Set authentication routes for security tests."""
+        if auth_routes and auth_routes.get('login'):
+            self.login_endpoint = auth_routes['login']['path']
     
     def run_real_security_tests(self, progress_callback: Optional[Callable] = None) -> List[Dict]:
         """
@@ -971,12 +998,22 @@ class SecurityAuditorV2:
             
             for endpoint in test_endpoints:
                 url = self.base_url + endpoint
-                start = time.time()
+                start_time = time.time()
                 resp = self.session.get(url, timeout=8)
-                duration = (time.time() - start) * 1000
+                duration = (time.time() - start_time) * 1000
                 
-                if test_def.get("detection"):
-                    if test_def["detection"](resp) if "resp" in str(test_def["detection"]) else test_def["detection"](duration):
+                # Fix Blocage 4: Use detection_type to determine how to call detection
+                if "detection" in test_def:
+                    detection_type = test_def.get("detection_type", "response")
+                    
+                    if detection_type == "timing":
+                        # Pass duration in milliseconds
+                        is_vuln = test_def["detection"](duration)
+                    else:
+                        # Default: pass response text
+                        is_vuln = test_def["detection"](resp.text)
+                    
+                    if is_vuln:
                         return True
         except:
             pass

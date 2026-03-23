@@ -1786,16 +1786,6 @@ def run_openapi_file():
             }
         )
 
-        return Response(
-            generate(),
-            mimetype='text/event-stream',
-            headers={
-                'Cache-Control':    'no-cache',
-                'X-Accel-Buffering': 'no',
-                'Connection':        'keep-alive'
-            }
-        )
-
     except Exception as e:
         # Nettoyage si erreur avant le streaming
         if os.path.exists(tmp_path):

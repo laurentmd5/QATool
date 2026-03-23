@@ -197,20 +197,16 @@ class SentinelRunner:
         steps = test_plan.get("steps", [])
         total = len(steps)
         current_snapshot = BaselineSnapshot(self.base_url, test_plan.get("scenario_title", ""))
-        results = []
+        
+        # FIX Blocage 1 & 2: Utiliser TestExecutor complet au lieu de session.request direct
+        executor = TestExecutor(self.base_url)
 
         # ─ PHASE 1: AUTHENTIFICATION AVANT LA BASELINE ─────────────────────
         # Même logique que /run/openapi
-        session = requests.Session()
-        session.headers.update({"User-Agent": "QA-Gemini-Sentinel/1.0"})
-        
         if auth_routes and auth_routes.get('login') and api_model and parser:
-            # Créer executor temporaire pour l'authentification
-            temp_executor = TestExecutor(self.base_url)
-            
             try:
                 # Exécuter le flux d'authentification intelligent
-                auth_result = temp_executor.run_auth_flow(
+                auth_result = executor.run_auth_flow(
                     auth_routes=auth_routes,
                     agent=agent,
                     api_model=api_model,
@@ -218,26 +214,12 @@ class SentinelRunner:
                     max_attempts=3
                 )
                 
-                # Si auth réussit, injecter le token
+                # Si auth réussit, injecter le token (déjà fait dans run_auth_flow)
+                # mais on conserve pour log
                 if auth_result.get('success'):
-                    try:
-                        auth_scheme = parser.detect_auth_scheme(spec) if spec else {'type': 'bearer', 'location': 'header', 'header_name': 'Authorization', 'prefix': 'Bearer'}
-                        injection_result = temp_executor.inject_token(
-                            token=auth_result['token'],
-                            auth_scheme=auth_scheme
-                        )
-                        
-                        # Copier les headers authentifiés vers la session sentinel
-                        session.headers.update(temp_executor.session.headers)
-                        
-                    except Exception as inject_err:
-                        # Fallback: injection simple Bearer
-                        session.headers['Authorization'] = f"Bearer {auth_result['token']}"
-                
-                else:
-                    # Auth échouée - continuer quand même mais résultats seront compromis
+                    # Le token est déjà injecté par run_auth_flow via _inject_bearer_token
                     pass
-                    
+                
             except Exception as auth_err:
                 # Si l'auth échoue, continuer quand même (baseline sera sans auth)
                 pass
@@ -270,126 +252,78 @@ class SentinelRunner:
         # Mettre à jour le total après filtrage
         total = len(steps)
         
-        last_response = None
-        last_json = None
-
-        for i, step_def in enumerate(steps):
-            action = step_def.get("action", "")
-            endpoint = step_def.get("endpoint", "/")
-            start_ts = time.time()
-            step_result = {
-                "step": step_def.get("step", i + 1),
-                "action": action,
-                "description": step_def.get("description", ""),
-                "status": "SKIP",
-                "message": "",
-                "duration_ms": 0,
-                "response_status": None,
-                "body_size": 0,
-                "json_keys": [],
-            }
-
-            try:
-                if action in ("GET_REQUEST", "POST_REQUEST", "PUT_REQUEST", "DELETE_REQUEST"):
-                    method = action.replace("_REQUEST", "")
-                    url = urljoin(self.base_url + "/", endpoint.lstrip("/"))
-                    kwargs = {"timeout": 10, "verify": False, "allow_redirects": True}
-                    if step_def.get("data") and action in ("POST_REQUEST", "PUT_REQUEST"):
-                        kwargs["json"] = step_def["data"]
-
-                    resp = session.request(method, url, **kwargs)
-                    last_response = resp
-                    duration_ms = int((time.time() - start_ts) * 1000)
-
-                    # Extraction des métriques
-                    body_size = len(resp.content)
-                    json_keys = []
+        # Fix Problème 1: Créer un plan filtré avant de l'exécuter
+        filtered_plan = dict(test_plan)
+        filtered_plan["steps"] = steps  # Utiliser les steps déjà filtrés
+        
+        # Fix Problème 2 & 3: Exécuter le plan et construire le snapshot directement depuis les résultats
+        executor_results = executor.execute_plan(filtered_plan)
+        
+        # Construire le snapshot depuis executor_results
+        for r in executor_results:
+            # Extraire l'action et la méthode
+            action = r.get("action", "")
+            method = action.replace("_REQUEST", "") if "_REQUEST" in action else "GET"
+            
+            # Extraire le corps de réponse et les clés JSON
+            response_body = r.get("response_body")
+            json_keys = []
+            body_size = 0
+            
+            if response_body:
+                if isinstance(response_body, dict):
+                    json_keys = list(response_body.keys())
+                    body_size = len(json.dumps(response_body))
+                elif isinstance(response_body, str):
+                    body_size = len(response_body)
                     try:
-                        body_json = resp.json()
-                        json_keys = list(body_json.keys()) if isinstance(body_json, dict) else []
-                        last_json = body_json
+                        parsed = json.loads(response_body)
+                        if isinstance(parsed, dict):
+                            json_keys = list(parsed.keys())
                     except Exception:
-                        last_json = None
-
-                    # Ajout au snapshot baseline
-                    current_snapshot.add_step(
-                        endpoint=endpoint,
-                        method=method,
-                        status_code=resp.status_code,
-                        duration_ms=duration_ms,
-                        body_size=body_size,
-                        json_keys=json_keys,
-                        response_snippet=resp.text[:200],
-                    )
-
-                    # FIX 1: Status basé sur le code HTTP (200-299 = PASS, autre = FAIL)
-                    is_success = 200 <= resp.status_code < 300
-                    step_result.update({
-                        "status": "PASS" if is_success else "FAIL",
-                        "response_status": resp.status_code,
-                        "duration_ms": duration_ms,
-                        "body_size": body_size,
-                        "json_keys": json_keys,
-                        "message": f"{method} {endpoint} → {resp.status_code} ({'✓' if is_success else '✗'}, {duration_ms}ms, {body_size}B)",
-                    })
-
-                elif action == "CHECK_STATUS":
-                    if last_response:
-                        expected = step_def.get("expected_status", 200)
-                        actual = last_response.status_code
-                        passed = actual == expected
-                        step_result.update({
-                            "status": "PASS" if passed else "FAIL",
-                            "response_status": actual,
-                            "message": f"HTTP {actual} {'= ✓' if passed else f'≠ {expected} ✗'}",
-                        })
-                    else:
-                        step_result["status"] = "SKIP"
-                        step_result["message"] = "Pas de réponse précédente à vérifier"
-
-                elif action == "CHECK_CONTENT":
-                    if last_response:
-                        text = step_def.get("text", "")
-                        found = text.lower() in last_response.text.lower()
-                        step_result.update({
-                            "status": "PASS" if found else "FAIL",
-                            "message": f"'{text}' {'trouvé ✓' if found else 'introuvable ✗'}",
-                        })
-                    else:
-                        step_result["status"] = "SKIP"
-                        step_result["message"] = "Pas de réponse précédente à vérifier"
-
-                elif action == "CHECK_JSON_KEY":
-                    if last_json:
-                        key = step_def.get("key", "")
-                        present = key in last_json
-                        step_result.update({
-                            "status": "PASS" if present else "FAIL",
-                            "message": f"Clé '{key}' {'présente ✓' if present else 'absente ✗'}",
-                        })
-                    else:
-                        step_result["status"] = "SKIP"
-                        step_result["message"] = "Pas de JSON précédent à analyser"
-
-                else:
-                    step_result["status"] = "SKIP"
-                    step_result["message"] = f"Action '{action}' non supportée"
-
-            except requests.exceptions.ConnectionError:
-                step_result["status"] = "ERROR"
-                step_result["message"] = "Connexion impossible"
-            except Exception as e:
-                step_result["status"] = "ERROR"
-                step_result["message"] = str(e)[:100]
-
-            step_result["duration_ms"] = step_result.get("duration_ms") or int((time.time() - start_ts) * 1000)
-            results.append(step_result)
-
-            if progress_callback:
-                progress_callback(step_result, i + 1, total)
-
-            time.sleep(0.05)
-
+                        pass
+            
+            # Fix: Utiliser le champ endpoint directement depuis le résultat
+            # Le champ endpoint a été ajouté dans TestResult.to_dict()
+            endpoint = r.get("endpoint", "")
+            
+            # Fallback: si endpoint est vide, essayer d'extraire depuis description
+            if not endpoint:
+                description = r.get("description", "")
+                if description and " — " in description:
+                    # Format: "GET /api/endpoint — summary"
+                    endpoint = description.split(" — ")[0].split(" ")[-1]
+                elif description:
+                    # Fallback: prendre le dernier mot de la description
+                    parts = description.split()
+                    if parts and parts[0] in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+                        endpoint = parts[1] if len(parts) > 1 else ""
+            
+            # Si toujours vide, utiliser le message comme dernier fallback
+            if not endpoint:
+                message = r.get("message", "")
+                if message and " → " in message:
+                    # Format: "GET /api/endpoint → 200 ✓"
+                    endpoint = message.split(" → ")[0].split(" ")[-1]
+            
+            # Ajouter au snapshot
+            current_snapshot.add_step(
+                endpoint=endpoint,
+                method=method,
+                status_code=r.get("response_status") or 0,
+                duration_ms=r.get("duration_ms", 0),
+                body_size=body_size,
+                json_keys=json_keys,
+            )
+        
+        # Utiliser executor_results comme résultats finaux
+        results = executor_results
+        
+        # Notifier la progression après coup si un callback est fourni
+        if progress_callback:
+            for i, result in enumerate(results):
+                progress_callback(result, i + 1, len(results))
+        
         # Comparaison avec baseline
         baseline = self.load_baseline()
         regressions = []

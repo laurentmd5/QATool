@@ -302,8 +302,12 @@ RÉSULTAT ATTENDU : JSON du plan enrichi (steps list), sans markdown.
 
             merged = dict(original_step)
             if enriched:
-                if enriched.get('data') is not None:
-                    merged['data'] = enriched.get('data')
+                # Fix Point 1: Préserver 'body' en priorité (format OpenAPI), 'data' comme fallback
+                if enriched.get('body') is not None:
+                    merged['body'] = enriched.get('body')
+                elif enriched.get('data') is not None:
+                    merged['body'] = enriched.get('data')  # normaliser vers 'body'
+                
                 if enriched.get('description'):
                     merged['description'] = enriched.get('description')
                 if enriched.get('headers') is not None:
@@ -354,14 +358,8 @@ RÉSULTAT ATTENDU : JSON du plan enrichi (steps list), sans markdown.
             login_schema = app_context if app_context else login_schema or {}
             return self._generate_default_credentials(register_schema, login_schema)
         
-        # Vérifier la disponibilité de Gemini avec defensive checks
-        gemini_available = (
-            self.is_configured() and
-            hasattr(self, '_client') and
-            self._client is not None
-        )
-        
-        if gemini_available:
+        # Fix Point 2: Vérifier simplement is_configured() - _get_client() gère l'initialisation
+        if self.is_configured():
             try:
                 return self._generate_with_gemini(api_model, app_context, attempt)
             except Exception as e:
@@ -494,13 +492,28 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
                     password_value, suffix, is_register=True
                 )
         
-        # IMPORTANT: Ajouter password et password_confirm même si la spec ne les contient pas
+        # IMPORTANT: Ajouter password même si la spec ne le contient pas
         # (les specs d'authentification utilisent souvent le schema de RESPONSE, pas REQUEST)
         if 'password' not in register_body:
             register_body['password'] = password_value
         
-        if 'password_confirm' not in register_body:
-            register_body['password_confirm'] = password_value
+        # Fix Point 3: Ajouter password_confirm seulement si le schéma le mentionne
+        register_fields = api_model.get('register_fields', {})
+        
+        # Vérifier si un champ de confirmation existe dans le schéma
+        CONFIRM_PATTERNS = ['confirm', 'confirmation', 'repeat', 'retype', 'password2', 're_password']
+        has_confirm_field = False
+        confirm_field_name = None
+        
+        for fname in register_fields.keys():
+            fl = fname.lower()
+            if any(p in fl for p in CONFIRM_PATTERNS) and ('password' in fl or 'pass' in fl):
+                has_confirm_field = True
+                confirm_field_name = fname
+                break
+        
+        if has_confirm_field and confirm_field_name and confirm_field_name not in register_body:
+            register_body[confirm_field_name] = password_value
         
         # Construire login_body en réutilisant les MÊMES valeurs
         login_fields = api_model.get('login_fields', {})
@@ -791,7 +804,7 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
                 "monitoring_tip": "Conseil de surveillance"
             }
         """
-        # Convertir les objets Regression en dicts
+        # Fix Point 4: Convertir les objets Regression en dicts avec les bons attributs
         regr_list = []
         for r in regressions:
             if hasattr(r, '__dict__'):
@@ -799,12 +812,21 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
                     "type": getattr(r, 'type', 'UNKNOWN'),
                     "severity": getattr(r, 'severity', 'WARNING'),
                     "endpoint": getattr(r, 'endpoint', 'unknown'),
-                    "message": getattr(r, 'message', ''),
-                    "baseline_value": getattr(r, 'baseline_value', None),
-                    "current_value": getattr(r, 'current_value', None),
+                    "message": getattr(r, 'details', ''),  # ← 'details' pas 'message'
+                    "baseline_value": getattr(r, 'baseline_val', None),   # ← 'baseline_val'
+                    "current_value": getattr(r, 'current_val', None),     # ← 'current_val'
                 })
             else:
-                regr_list.append(r)
+                # Si c'est déjà un dict, essayer de mapper les clés
+                r_dict = r if isinstance(r, dict) else {}
+                regr_list.append({
+                    "type": r_dict.get("type", r_dict.get("regression_type", "UNKNOWN")),
+                    "severity": r_dict.get("severity", "WARNING"),
+                    "endpoint": r_dict.get("endpoint", "unknown"),
+                    "message": r_dict.get("details", r_dict.get("message", "")),
+                    "baseline_value": r_dict.get("baseline_val", r_dict.get("baseline_value")),
+                    "current_value": r_dict.get("current_val", r_dict.get("current_value")),
+                })
         
         # Fallback si Gemini non disponible
         if not self.is_configured() or not regr_list:
