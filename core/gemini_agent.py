@@ -804,7 +804,7 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
                 "monitoring_tip": "Conseil de surveillance"
             }
         """
-        # Fix Point 4: Convertir les objets Regression en dicts avec les bons attributs
+        # Convertir les objets Regression en dicts avec les bons attributs
         regr_list = []
         for r in regressions:
             if hasattr(r, '__dict__'):
@@ -812,7 +812,7 @@ Réponds UNIQUEMENT avec ce JSON (sans markdown) :
                     "type": getattr(r, 'type', 'UNKNOWN'),
                     "severity": getattr(r, 'severity', 'WARNING'),
                     "endpoint": getattr(r, 'endpoint', 'unknown'),
-                    "message": getattr(r, 'details', ''),  # ← 'details' pas 'message'
+                    "message": getattr(r, 'details', ''),  # <- 'details' pour compatibilité avec Regression object
                     "baseline_value": getattr(r, 'baseline_val', None),   # ← 'baseline_val'
                     "current_value": getattr(r, 'current_val', None),     # ← 'current_val'
                 })

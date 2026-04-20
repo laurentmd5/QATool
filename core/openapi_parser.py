@@ -81,6 +81,9 @@ from typing import Optional, Dict, List, Any, Union
 from urllib.parse import urljoin
 from pathlib import Path
 
+# Schema validation imports
+from jsonschema import Draft7Validator, ValidationError
+
 
 # URLs courantes où les specs OpenAPI sont auto-exposées
 # PRIORITÉ: drf_yasg (Django REST Framework) patterns en PREMIER
@@ -136,6 +139,108 @@ COMMON_YAML_URLS = [
 class OpenAPILoadError(Exception):
     """Erreur lors du chargement d'une spec OpenAPI."""
     pass
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#        OPENAPI RESPONSE SCHEMA VALIDATOR - TASK 5
+# ═══════════════════════════════════════════════════════════════════════
+
+class OpenAPIResponseValidator:
+    """
+    Valide les réponses HTTP contre les schémas OpenAPI définis.
+    Détecte les breaking changes et divergences de réponse.
+    """
+    
+    def __init__(self, spec: Dict[str, Any]):
+        """
+        Initialise le validateur avec une spec OpenAPI.
+        
+        Args:
+            spec: Spec OpenAPI complète (dict)
+        """
+        self.spec = spec
+        self.schemas = spec.get("components", {}).get("schemas", {})
+    
+    def validate_response(self, response_data: Any, expected_schema: Dict) -> Dict[str, Any]:
+        """
+        Valide une réponse contre le schéma attendu.
+        
+        Args:
+            response_data: Objet réponse (dict ou list)
+            expected_schema: Schéma OpenAPI attendu (avec possibles $ref)
+            
+        Returns:
+            {
+                "valid": True/False,
+                "errors": [
+                    {
+                        "path": ["field", "subfield"],
+                        "message": "Error description",
+                        "validator": "type",
+                        "expected": "string"
+                    }
+                ]
+            }
+        """
+        # Résoudre tous les $ref récursivement
+        resolved_schema = self._resolve_schema(expected_schema.copy())
+        
+        try:
+            # Utiliser jsonschema pour valider
+            validator = Draft7Validator(resolved_schema)
+            validator.validate(response_data)
+            return {"valid": True, "errors": []}
+        
+        except ValidationError:
+            errors = []
+            for error in validator.iter_errors(response_data):
+                errors.append({
+                    "path": list(error.path),
+                    "message": error.message,
+                    "validator": error.validator,
+                    "expected": error.validator_value
+                })
+            
+            return {"valid": False, "errors": errors}
+    
+    def _resolve_schema(self, schema: Dict) -> Dict:
+        """
+        Résout les $ref dans un schéma de manière récursive.
+        
+        Args:
+            schema: Schéma potentiellement contenant des $ref
+            
+        Returns:
+            Schéma avec tous les $ref résolus
+        """
+        if not isinstance(schema, dict):
+            return schema
+        
+        # Gérer les $ref au niveau root
+        if "$ref" in schema:
+            ref_path = schema.get("$ref", "")
+            if ref_path.startswith("#/components/schemas/"):
+                schema_name = ref_path.split("/")[-1]
+                ref_schema = self.schemas.get(schema_name, {})
+                return self._resolve_schema(ref_schema.copy())
+        
+        # Résoudre récursivement dans les propriétés
+        if "properties" in schema and isinstance(schema["properties"], dict):
+            schema["properties"] = {
+                key: self._resolve_schema(prop.copy())
+                for key, prop in schema["properties"].items()
+            }
+        
+        # Résoudre dans les items (pour arrays)
+        if "items" in schema:
+            schema["items"] = self._resolve_schema(schema["items"].copy())
+        
+        # Résoudre dans anyOf, oneOf, allOf
+        for keyword in ["anyOf", "oneOf", "allOf"]:
+            if keyword in schema and isinstance(schema[keyword], list):
+                schema[keyword] = [self._resolve_schema(s.copy()) for s in schema[keyword]]
+        
+        return schema
 
 
 class OpenAPIParser:

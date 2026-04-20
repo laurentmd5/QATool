@@ -5,7 +5,7 @@ Schéma minimal, zéro dépendance externe (sqlite3 stdlib).
 
 Permet trajectoire des exécutions : amélioration vs dégradation.
 """
-
+            
 import sqlite3
 import json
 import os
